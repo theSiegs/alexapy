@@ -2,6 +2,16 @@
 
 <!--next-version-placeholder-->
 
+## v1.29.22 (2026-05-09)
+
+### Fix
+
+* Bump authcaptureproxy requirement to >=1.3.7 ([`54c6da5`](https://gitlab.com/keatontaylor/alexapy/-/commit/54c6da583335e823134ad8ed8369b530d2039681))
+
+### Documentation
+
+* Add v1.29.21 to changelog ([`57a537d`](https://gitlab.com/keatontaylor/alexapy/-/commit/57a537d8d2c6900084d94a276a8ed5c8d28c59d2))
+
 ## v1.29.21 (2026-04-25)
 
 ### Fix
