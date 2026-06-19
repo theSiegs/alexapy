@@ -2,6 +2,12 @@
 
 <!--next-version-placeholder-->
 
+## v1.29.23 (2026-06-19)
+
+### Fix
+
+* Preserve cookie files when login validation fails ([`548d572`](https://gitlab.com/keatontaylor/alexapy/-/commit/548d57270c240a267369f9949760bd5c1ed0ddc5))
+
 ## v1.29.22 (2026-05-09)
 
 ### Fix
