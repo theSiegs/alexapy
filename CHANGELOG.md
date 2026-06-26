@@ -2,6 +2,12 @@
 
 <!--next-version-placeholder-->
 
+## v1.29.24 (2026-06-26)
+
+### Fix
+
+* Use versioned json format for persistent cookies ([`3e0b0ca`](https://gitlab.com/keatontaylor/alexapy/-/commit/3e0b0cabd51c9b1816a05ac1116650dbc0247f7b))
+
 ## v1.29.23 (2026-06-19)
 
 ### Fix
