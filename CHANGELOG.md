@@ -2,6 +2,12 @@
 
 <!--next-version-placeholder-->
 
+## v1.29.25 (2026-06-30)
+
+### Fix
+
+* Refine cookie/session restoration after json cookie serialization ([`33274aa`](https://gitlab.com/keatontaylor/alexapy/-/commit/33274aa6876ba1258cdf1931914cdfb0057ce6b1))
+
 ## v1.29.24 (2026-06-26)
 
 ### Fix
