@@ -84,9 +84,15 @@ bump_and_publish:
     - git config --global user.name "semantic-release (via GitLabCI)"
     - git config --global user.email "semantic-release@GitLabCI"
     - pip install python-semantic-release==7.34.6
+    - PRE_RELEASE_SHA=$(git rev-parse HEAD)
     - semantic-release publish
-    - poetry config http-basic.pypi $PYPI_USERNAME $PYPI_PASSWORD
-    - poetry publish --build
+    - |
+      if [ "$(git rev-parse HEAD)" = "$PRE_RELEASE_SHA" ]; then
+        echo "No new release; skipping PyPI publish."
+      else
+        poetry config http-basic.pypi $PYPI_USERNAME $PYPI_PASSWORD
+        poetry publish --build
+      fi
     # - git push origin HEAD:dev
   artifacts:
     paths:
