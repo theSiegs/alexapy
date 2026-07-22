@@ -92,6 +92,8 @@ bump_and_publish:
       else
         poetry config http-basic.pypi $PYPI_USERNAME $PYPI_PASSWORD
         poetry publish --build
+        DEV_URL=https://${GL_TOKEN}@gitlab.com/keatontaylor/alexapy.git
+        git push $DEV_URL HEAD:dev || echo "dev sync skipped (not ff)"
       fi
     # - git push origin HEAD:dev
   artifacts:
