@@ -2,6 +2,48 @@
 
 <!--next-version-placeholder-->
 
+## v1.30.0 (2026-07-22)
+
+### Feature
+
+* Add Amazon Kids (child mode) ([`e38a5bc`](https://gitlab.com/keatontaylor/alexapy/-/commit/e38a5bc4760443490c4f111404364400dd562090))
+
+### Fix
+
+* Detect stale HTTP2 push stream via read timeout ([`7b03d8c`](https://gitlab.com/keatontaylor/alexapy/-/commit/7b03d8c44a78a7bbbd93585af5098bcdfbab872b))
+
+### Documentation
+
+* Fix D417 lint blocking release (HTTP2EchoClient.__init__ docstring) ([`f97f670`](https://gitlab.com/keatontaylor/alexapy/-/commit/f97f670c60818c707a1fcf64ede65620121e7f0d))
+
+## v1.29.25 (2026-06-30)
+
+### Fix
+
+* Refine cookie/session restoration after json cookie serialization ([`33274aa`](https://gitlab.com/keatontaylor/alexapy/-/commit/33274aa6876ba1258cdf1931914cdfb0057ce6b1))
+
+## v1.29.24 (2026-06-26)
+
+### Fix
+
+* Use versioned json format for persistent cookies ([`3e0b0ca`](https://gitlab.com/keatontaylor/alexapy/-/commit/3e0b0cabd51c9b1816a05ac1116650dbc0247f7b))
+
+## v1.29.23 (2026-06-19)
+
+### Fix
+
+* Preserve cookie files when login validation fails ([`548d572`](https://gitlab.com/keatontaylor/alexapy/-/commit/548d57270c240a267369f9949760bd5c1ed0ddc5))
+
+## v1.29.22 (2026-05-09)
+
+### Fix
+
+* Bump authcaptureproxy requirement to >=1.3.7 ([`54c6da5`](https://gitlab.com/keatontaylor/alexapy/-/commit/54c6da583335e823134ad8ed8369b530d2039681))
+
+### Documentation
+
+* Add v1.29.21 to changelog ([`57a537d`](https://gitlab.com/keatontaylor/alexapy/-/commit/57a537d8d2c6900084d94a276a8ed5c8d28c59d2))
+
 ## v1.29.21 (2026-04-25)
 
 ### Fix
