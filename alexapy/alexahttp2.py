@@ -61,6 +61,17 @@ class HTTP2EchoClient:
         """Init for threading and HTTP2 Push Connection.
 
         Args:
+            login: Authenticated AlexaLogin whose session opens the
+                directives stream.
+            msg_callback: Coroutine invoked with each directive message
+                parsed from the stream.
+            open_callback: Coroutine invoked once the HTTP2 stream has been
+                accepted and opened.
+            close_callback: Coroutine invoked when the stream is closed.
+            error_callback: Coroutine invoked with an error message when the
+                connection fails.
+            loop: Event loop to schedule tasks on; defaults to the running
+                loop when omitted.
             read_timeout: Maximum seconds to wait between chunks of data on
                 the directives stream before treating the connection as stale
                 and closing it. A healthy stream carries multipart keepalive
