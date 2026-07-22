@@ -2,6 +2,20 @@
 
 <!--next-version-placeholder-->
 
+## v1.30.0 (2026-07-22)
+
+### Feature
+
+* Add Amazon Kids (child mode) ([`e38a5bc`](https://gitlab.com/keatontaylor/alexapy/-/commit/e38a5bc4760443490c4f111404364400dd562090))
+
+### Fix
+
+* Detect stale HTTP2 push stream via read timeout ([`7b03d8c`](https://gitlab.com/keatontaylor/alexapy/-/commit/7b03d8c44a78a7bbbd93585af5098bcdfbab872b))
+
+### Documentation
+
+* Fix D417 lint blocking release (HTTP2EchoClient.__init__ docstring) ([`f97f670`](https://gitlab.com/keatontaylor/alexapy/-/commit/f97f670c60818c707a1fcf64ede65620121e7f0d))
+
 ## v1.29.25 (2026-06-30)
 
 ### Fix
