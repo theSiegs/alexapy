@@ -1270,31 +1270,37 @@ class AlexaLogin:
                 assert isinstance(cookie_jar, aiohttp.CookieJar)
                 if self._debug:
                     _LOGGER.debug("Saving cookie to %s", cookiefile)
-                temp_cookiefile = f"{self._cookiefile[0]}.{uuid4().hex}.tmp"
                 try:
                     serialized_cookie_jar = _serialize_cookie_jar(cookie_jar)
                     serialized_cookies = dumps(serialized_cookie_jar)
-                    async with aiofiles.open(temp_cookiefile, mode="w") as localfile:
-                        await localfile.write(serialized_cookies)
-                        await localfile.flush()
+                    temp_cookiefile = f"{self._cookiefile[0]}.{uuid4().hex}.tmp"
 
-                    # The temporary file is created beside the destination so
-                    # os.replace() is atomic on the same filesystem. The live
-                    # cookie file therefore remains valid until the replacement
-                    # is complete, even if shutdown interrupts the write.
-                    await asyncio.to_thread(
-                        os.replace, temp_cookiefile, self._cookiefile[0]
-                    )
+                    try:
+                        async with aiofiles.open(
+                            temp_cookiefile,
+                            mode="w",
+                        ) as localfile:
+                            await localfile.write(serialized_cookies)
+                            await localfile.flush()
+                            await asyncio.to_thread(os.fsync, localfile.fileno())
+
+                        # The temporary file is created beside the destination so
+                        # os.replace() is atomic on the same filesystem. The live
+                        # cookie file therefore remains valid until the replacement
+                        # is complete, even if shutdown interrupts the write.
+                        await asyncio.to_thread(
+                            os.replace, temp_cookiefile, self._cookiefile[0]
+                        )
+                    finally:
+                        with contextlib.suppress(OSError):
+                            if os.path.exists(temp_cookiefile):
+                                await aioos.remove(temp_cookiefile)
                 except (OSError, EOFError, TypeError, AttributeError) as ex:
                     _LOGGER.debug(
                         "Error saving serialized cookie to %s: %s",
                         self._cookiefile[0].replace(self.email, hide_email(self.email)),
                         EXCEPTION_TEMPLATE.format(type(ex).__name__, ex.args),
                     )
-                finally:
-                    with contextlib.suppress(OSError):
-                        if os.path.exists(temp_cookiefile):
-                            await aioos.remove(temp_cookiefile)
             elif (cookiefile) and os.path.exists(cookiefile):
                 _LOGGER.debug(
                     "Removing outdated cookiefile %s",
