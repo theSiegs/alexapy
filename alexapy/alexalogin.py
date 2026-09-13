@@ -412,7 +412,6 @@ def _is_flat_cookie_dict(cookies: dict[Any, Any]) -> bool:
     )
 
 
-
 class AlexaLogin:
     """Class to handle login connection to Alexa. This class will not reconnect.
 
@@ -647,7 +646,7 @@ class AlexaLogin:
             _LOGGER.debug(
                 "Generated OTP: %s",
                 token[:2] + "**" + token[4:],
-             )
+            )
             return token
         _LOGGER.debug("Unable to generate OTP; 2FA app key not configured")
         return ""
@@ -904,7 +903,7 @@ class AlexaLogin:
             _LOGGER.debug(
                 "Testing whether logged in to alexa.%s (rebuild_session=%s)",
                 self._url,
-                rebuild_session
+                rebuild_session,
             )
             _LOGGER.debug("Cookies: %s", cookies)
             _LOGGER.debug("Session Cookies:\n%s", self._print_session_cookies())
@@ -1198,7 +1197,11 @@ class AlexaLogin:
                 )
 
                 if post_resp is not None and post_resp.status in (
-                    301, 302, 303, 307, 308,
+                    301,
+                    302,
+                    303,
+                    307,
+                    308,
                 ):
                     location = post_resp.headers.get("Location")
                     if location:
