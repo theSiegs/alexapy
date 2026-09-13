@@ -2,6 +2,14 @@
 
 <!--next-version-placeholder-->
 
+## v1.30.1 (2026-09-13)
+
+### Fix
+
+* Relative Amazon login form actions ([`7353b00`](https://gitlab.com/keatontaylor/alexapy/-/commit/7353b00b905af900536e88068881954bd1fcae51))
+* Push directives split across HTTP2 chunks are dropped ([`97a6166`](https://gitlab.com/keatontaylor/alexapy/-/commit/97a616670eb0afaf876dfaa2c01c0d57b935eb53))
+* Save cookie file atomically ([`47487b1`](https://gitlab.com/keatontaylor/alexapy/-/commit/47487b1edccff11885af6f14a856a76879e74c89))
+
 ## v1.30.0 (2026-07-22)
 
 ### Feature
