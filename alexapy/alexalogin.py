@@ -2242,7 +2242,7 @@ class AlexaLogin:
                 site = self.start_url
                 _LOGGER.debug("Restarting login process %s", site)
             elif formsite:
-                site = formsite
+                site = site_url.join(URL(formsite))
                 _LOGGER.debug("Found post url to %s", site)
         return str(site)
 
