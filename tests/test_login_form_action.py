@@ -22,9 +22,7 @@ async def test_process_page_resolves_relative_form_action(tmp_path) -> None:
     """
 
     try:
-        result = await login._process_page(
-            html, "https://www.amazon.co.uk/ap/signin"
-        )
+        result = await login._process_page(html, "https://www.amazon.co.uk/ap/signin")
     finally:
         await login.close()
 

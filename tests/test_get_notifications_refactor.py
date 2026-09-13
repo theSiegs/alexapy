@@ -7,7 +7,7 @@ import pytest
 
 from alexapy.alexaapi import AlexaAPI
 from alexapy.const import ALEXA_API_BASE, API_USER_AGENT, DEFAULT_ACCEPT_LANGUAGE
-from alexapy.errors import AlexapyConnectionError, AlexapyLoginError
+from alexapy.errors import AlexapyLoginError
 
 
 class FakeResponse:
@@ -70,7 +70,9 @@ async def test_get_alexa_api_base_raises_if_session_closed():
 async def test_get_alexa_api_base_discovers_from_api_endpoints():
     login = make_login(url="amazon.ca")
     # MR expects JSON like {"endpoints": {"alexaApiUrl": "https://na-api-alexa.amazon.com/"}}
-    body = json.dumps({"endpoints": {"alexaApiUrl": "https://na-api-alexa.amazon.com/"}})
+    body = json.dumps(
+        {"endpoints": {"alexaApiUrl": "https://na-api-alexa.amazon.com/"}}
+    )
     login.session.get.return_value = FakeResponse(status=200, body=body)
 
     got = await AlexaAPI._get_alexa_api_base(login)
@@ -101,7 +103,11 @@ async def test_get_alexa_api_base_falls_back_to_web_host_if_suffix_unknown():
 @pytest.mark.asyncio
 async def test_get_notifications_applies_cooldown_and_skips_second_call(monkeypatch):
     login = make_login()
-    monkeypatch.setattr(AlexaAPI, "_get_alexa_api_base", AsyncMock(return_value="https://na-api-alexa.amazon.com"))
+    monkeypatch.setattr(
+        AlexaAPI,
+        "_get_alexa_api_base",
+        AsyncMock(return_value="https://na-api-alexa.amazon.com"),
+    )
 
     t0 = 1000.0
     monkeypatch.setattr(time, "time", lambda: t0)
@@ -129,7 +135,11 @@ async def test_get_notifications_builds_headers_cookie_csrf_and_referer(monkeypa
             "Referer": "https://alexa.amazon.ca/spa/index.html",
         }
     )
-    monkeypatch.setattr(AlexaAPI, "_get_alexa_api_base", AsyncMock(return_value="https://na-api-alexa.amazon.com"))
+    monkeypatch.setattr(
+        AlexaAPI,
+        "_get_alexa_api_base",
+        AsyncMock(return_value="https://na-api-alexa.amazon.com"),
+    )
 
     login.session.get.return_value = FakeResponse(
         status=200,
@@ -161,7 +171,11 @@ async def test_get_notifications_uses_csrf_header_name_when_no_anti_csrf(monkeyp
             "csrf": "CSRF1",
         }
     )
-    monkeypatch.setattr(AlexaAPI, "_get_alexa_api_base", AsyncMock(return_value="https://na-api-alexa.amazon.com"))
+    monkeypatch.setattr(
+        AlexaAPI,
+        "_get_alexa_api_base",
+        AsyncMock(return_value="https://na-api-alexa.amazon.com"),
+    )
 
     login.session.get.return_value = FakeResponse(
         status=200,
@@ -180,7 +194,11 @@ async def test_get_notifications_uses_csrf_header_name_when_no_anti_csrf(monkeyp
 @pytest.mark.asyncio
 async def test_get_notifications_returns_none_on_rate_exceeded_400(monkeypatch):
     login = make_login()
-    monkeypatch.setattr(AlexaAPI, "_get_alexa_api_base", AsyncMock(return_value="https://na-api-alexa.amazon.com"))
+    monkeypatch.setattr(
+        AlexaAPI,
+        "_get_alexa_api_base",
+        AsyncMock(return_value="https://na-api-alexa.amazon.com"),
+    )
     login.session.get.return_value = FakeResponse(status=400, body="Rate exceeded")
 
     got = await AlexaAPI.get_notifications(login)
@@ -190,8 +208,14 @@ async def test_get_notifications_returns_none_on_rate_exceeded_400(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_notifications_sets_login_unsuccessful_and_raises_on_401(monkeypatch):
     login = make_login()
-    monkeypatch.setattr(AlexaAPI, "_get_alexa_api_base", AsyncMock(return_value="https://na-api-alexa.amazon.com"))
-    login.session.get.return_value = FakeResponse(status=401, body="nope", reason="Unauthorized")
+    monkeypatch.setattr(
+        AlexaAPI,
+        "_get_alexa_api_base",
+        AsyncMock(return_value="https://na-api-alexa.amazon.com"),
+    )
+    login.session.get.return_value = FakeResponse(
+        status=401, body="nope", reason="Unauthorized"
+    )
 
     with pytest.raises(AlexapyLoginError):
         await AlexaAPI.get_notifications(login)
@@ -202,7 +226,11 @@ async def test_get_notifications_sets_login_unsuccessful_and_raises_on_401(monke
 @pytest.mark.asyncio
 async def test_get_notifications_returns_none_on_invalid_json(monkeypatch):
     login = make_login()
-    monkeypatch.setattr(AlexaAPI, "_get_alexa_api_base", AsyncMock(return_value="https://na-api-alexa.amazon.com"))
+    monkeypatch.setattr(
+        AlexaAPI,
+        "_get_alexa_api_base",
+        AsyncMock(return_value="https://na-api-alexa.amazon.com"),
+    )
     login.session.get.return_value = FakeResponse(status=200, body="{nope")
 
     got = await AlexaAPI.get_notifications(login)
@@ -212,10 +240,16 @@ async def test_get_notifications_returns_none_on_invalid_json(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_notifications_raises_connection_error(monkeypatch):
     login = make_login()
-    monkeypatch.setattr(AlexaAPI, "_get_alexa_api_base", AsyncMock(return_value="https://na-api-alexa.amazon.com"))
-    login.session.get.side_effect = Exception("boom")  # not aiohttp ClientConnectionError
+    monkeypatch.setattr(
+        AlexaAPI,
+        "_get_alexa_api_base",
+        AsyncMock(return_value="https://na-api-alexa.amazon.com"),
+    )
+    login.session.get.side_effect = Exception(
+        "boom"
+    )  # not aiohttp ClientConnectionError
 
     # The MR only wraps aiohttp ClientConnectionError -> AlexapyConnectionError.
     # If you want to enforce only that behavior, keep this as a generic exception.
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017 - deliberately generic, see comment above
         await AlexaAPI.get_notifications(login)
