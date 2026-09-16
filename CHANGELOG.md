@@ -2,6 +2,16 @@
 
 <!--next-version-placeholder-->
 
+## v1.31.0 (2026-09-16)
+
+### Feature
+
+* Add secureauth enrollment and primitives ([`6652911`](https://gitlab.com/keatontaylor/alexapy/-/commit/6652911eb0c31ba230eaf55c351393808473cdfe))
+
+### Fix
+
+* **alexalogin:** Stop double hex-encoding deviceid ([`d6991e6`](https://gitlab.com/keatontaylor/alexapy/-/commit/d6991e65178d15cf93e57286ae8f55d45fd6f634))
+
 ## v1.30.1 (2026-09-13)
 
 ### Fix
