@@ -481,9 +481,7 @@ class AlexaLogin:
         self.uuid = (
             uuid if uuid else uuid4().hex.upper()
         )  # needed to be unique but repeateable for device registration
-        self.deviceid: str = (
-            self.uuid.encode() + b"23413249564c5635564d32573831"
-        ).hex()
+        self.deviceid: str = self.uuid.encode().hex() + "23413249564c5635564d32573831"
         self.code_verifier: str = oauth.get(
             "code_verifier",
             base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode(),
