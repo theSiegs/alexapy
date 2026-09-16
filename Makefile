@@ -35,6 +35,11 @@ test:
 		tests/test_get_notifications_refactor.py \
 		tests/test_login_form_action.py \
 		tests/test_get_wake_words.py \
-		tests/test_http2_chunked_directives.py
+		tests/test_http2_chunked_directives.py \
+		tests/test_secureauth_enrollment.py \
+		tests/test_secureauth_flowstate.py \
+		tests/test_secureauth_register.py \
+		tests/test_secureauth_store.py \
+		tests/test_secureauth_tokens.py
 typing:
 	poetry run mypy --ignore-missing-imports alexapy
