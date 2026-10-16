@@ -2,6 +2,17 @@
 
 <!--next-version-placeholder-->
 
+## v1.32.0 (2026-10-16)
+
+### Feature
+
+* Retain the normalized domain from `/api/users/me` response on `AlexaLogin` ([`e3f255f`](https://gitlab.com/keatontaylor/alexapy/-/commit/e3f255f8b3ed9ae641da17744227ab5947fb847d))
+
+### Fix
+
+* Paginate RVH history and preserve last_called responses ([`8f75763`](https://gitlab.com/keatontaylor/alexapy/-/commit/8f757637a3be0e4f7c112bb4c44b48ccdc9aa4d6))
+* Catch a closed session state ([`29d4d51`](https://gitlab.com/keatontaylor/alexapy/-/commit/29d4d516d0d0cf9db1bb7a8ca6df4e47618301a7))
+
 ## v1.31.0 (2026-09-16)
 
 ### Feature
