@@ -1749,19 +1749,47 @@ class AlexaLogin:
             "current_version": "6.12.4",
             "previous_version": "6.12.4",
         }
+         # Ensure data dictionary is compiled...
         try:
+            # Check explicitly if the session was closed outside of our scope
+            if self._session is None or self._session.closed:
+                _LOGGER.debug(
+                    "Detected a closed or missing ClientSession. "
+                    "Initializing a new session."
+                )
+                self._session = aiohttp.ClientSession()
+
             response = await self._session.post(
                 "https://api." + self.url + "/auth/token",
                 data=data,
             )
-        except aiohttp.ClientConnectionError:
+        except (aiohttp.ClientConnectionError, RuntimeError) as e:
+            # Catch the "Session is closed" RuntimeError explicitly
+            if isinstance(e, RuntimeError) and "Session is closed" not in str(e):
+                raise
+
             _LOGGER.debug(
-                "Fallback attempt to refresh access token with api.amazon.com"
+                "Fallback attempt to refresh access token with api.amazon.com due to "
+                "connection error or closed session."
             )
-            response = await self._session.post(
-                "https://api.amazon.com/auth/token",
-                data=data,
-            )
+
+            # Safe fallback: create a brand new session context if it completely died
+            if self._session is None or self._session.closed:
+                self._session = aiohttp.ClientSession()
+
+            try:
+                response = await self._session.post(
+                    "https://amazon.com",
+                    data=data,
+                )
+            except RuntimeError as fallback_err:
+                if "Session is closed" in str(fallback_err):
+                    # Raise an exception that the caller can safely intercept
+                    raise ValueError(
+                        "Alexa API ClientSession is closed and unrecoverable."
+                    ) from fallback_err
+                raise
+
         _redacted = {
             **data,
             "source_token": "[REDACTED]" if data.get("source_token") else "",
