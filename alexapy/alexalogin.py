@@ -441,6 +441,7 @@ class AlexaLogin:
         """Set up initial connection and log in."""
         oauth = oauth or {}
 
+        self.reported_account_domain: str | None = None
         self._hass_domain: str = "alexa_media"
         self._prefix: str = "https://alexa."
         self._url: str = url
@@ -1968,25 +1969,36 @@ class AlexaLogin:
             f"{self._prefix}{self.url}/api/users/me?platform=ios&version={CALL_VERSION}",
             headers=headers,
         )
+
         if response.status != 200:
             if self._debug:
                 _LOGGER.debug("Unable to check for domain; proceeding:\n%s", response)
             return True
+
         try:
             response = await response.json(content_type=None)
         except JSONDecodeError:
             if self._debug:
                 _LOGGER.debug("Unable to check for domain; proceeding:\n%s", response)
             return True
+
         domain = URL(response.get("marketPlaceDomainName")).host.replace("www.", "", 1)
+        self.reported_account_domain = domain
+
         if self.url != domain:
             _LOGGER.warning(
-                "Domain %s does not match reported account domain %s; functionality is not likely to work, please fix",  # noqa: E501
+                "Domain %s does not match reported account domain %s; "
+                "functionality is not likely to work, please fix",
                 self.url,
                 domain,
             )
             return False
-        _LOGGER.debug("Domain %s matches reported account domain: %s", self.url, domain)
+
+        _LOGGER.debug(
+            "Domain %s matches reported account domain: %s",
+            self.url,
+            domain
+        )
         return True
 
     async def _process_resp(self, resp) -> str:
