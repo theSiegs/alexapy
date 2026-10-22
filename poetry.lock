@@ -4130,4 +4130,4 @@ type = ["pytest-mypy"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11, <4"
-content-hash = "92243f8ba7a48c7221fbef55079ffa365048b89366a969df08686bc55e2bf066"
+content-hash = "76200cf79ce1fcacf5d3c49921f063904ca3f8a01d9bf060cd65674b448249cb"
