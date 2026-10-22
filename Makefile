@@ -36,6 +36,7 @@ test:
 		tests/test_login_form_action.py \
 		tests/test_get_wake_words.py \
 		tests/test_http2_chunked_directives.py \
+		tests/test_notification_volume.py \
 		tests/test_secureauth_enrollment.py \
 		tests/test_secureauth_flowstate.py \
 		tests/test_secureauth_register.py \
