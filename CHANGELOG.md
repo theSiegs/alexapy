@@ -2,6 +2,16 @@
 
 <!--next-version-placeholder-->
 
+## v1.33.0 (2026-10-22)
+
+### Feature
+
+* Add notification volume get and set ([`d5d10ca`](https://gitlab.com/keatontaylor/alexapy/-/commit/d5d10ca98c8228f9b02f6758068895cfd85607ea))
+
+### Fix
+
+* Bump aiofiles max version ([`699830f`](https://gitlab.com/keatontaylor/alexapy/-/commit/699830f6bf86bae45c094161afbbce95594a8af2))
+
 ## v1.32.0 (2026-10-16)
 
 ### Feature
