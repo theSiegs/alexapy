@@ -2,6 +2,12 @@
 
 <!--next-version-placeholder-->
 
+## v1.34.0 (2026-11-01)
+
+### Feature
+
+* Add alarm create, enable, disable and delete ([`c30ea69`](https://gitlab.com/keatontaylor/alexapy/-/commit/c30ea698ed02fe6e89e0e9cdc26655005f9068a7))
+
 ## v1.33.0 (2026-10-22)
 
 ### Feature
