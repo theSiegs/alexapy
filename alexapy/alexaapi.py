@@ -2419,11 +2419,16 @@ class AlexaAPI:
         Returns the response, or None on failure
 
         """
-        response = await AlexaAPI._static_request("get", login, "/api/endpoints")
-        api_url, valid = await get_json_value(response, "alexaApiUrl", str)
-        if not valid:
-            return None
-        url = URL(f"{api_url.rstrip('/')}/v1/alerts/alarms{uri}")
+        api_url = getattr(login, "_alexa_alarms_api_url", None)
+        # Going through _static_request again also refreshes an expired token.
+        if not api_url or (login.expires_in and login.expires_in - time.time() < 0):
+            response = await AlexaAPI._static_request("get", login, "/api/endpoints")
+            api_url, valid = await get_json_value(response, "alexaApiUrl", str)
+            if not valid:
+                return None
+            api_url = api_url.rstrip("/")
+            login._alexa_alarms_api_url = api_url
+        url = URL(f"{api_url}/v1/alerts/alarms{uri}")
         response = await getattr(login.session, method)(
             url,
             json=data,
@@ -2508,6 +2513,41 @@ class AlexaAPI:
             data["assets"] = [{"type": "TONE", "assetId": sound_id}]
         response = await AlexaAPI._alarm_request(
             "put", login, f"/{notification_index}/activate", data
+        )
+        return response is not None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def update_alarm(
+        login: AlexaLogin,
+        notification_index: str,
+        scheduled_time: str,
+        recurrence: dict[str, Any] | None = None,
+        sound_id: str | None = None,
+    ) -> bool:
+        """Change the time of an alarm.
+
+        Amazon replaces the alarm's schedule, so pass the recurrence again to
+        keep a repeating alarm repeating. The alarm is turned on.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        notification_index (str): The alarm's notificationIndex
+        scheduled_time (str): Next ring in the device's time, as YYYY-MM-DDTHH:MM:SS
+        recurrence (dict): Repeat rule, such as {"freq": "DAILY", "byDay": []}
+        sound_id (str): The alarm's tone id
+
+        Returns True if successful
+
+        """
+        trigger: dict[str, Any] = {"scheduledTime": scheduled_time}
+        if recurrence:
+            trigger["recurrence"] = recurrence
+        data: dict[str, Any] = {"trigger": trigger, "extensions": []}
+        if sound_id:
+            data["assets"] = [{"type": "TONE", "assetId": sound_id}]
+        response = await AlexaAPI._alarm_request(
+            "put", login, f"/{notification_index}", data
         )
         return response is not None
 

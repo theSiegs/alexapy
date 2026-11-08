@@ -1,3 +1,4 @@
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -28,6 +29,7 @@ def make_login(*, status=200):
         email="user@example.com",
         session=session,
         access_token="Atna|token",
+        expires_in=None,
         _ssl=None,
         stats=None,
         status={"login_successful": True},
@@ -59,6 +61,58 @@ async def test_create_alarm_sends_request(endpoints):
         "endpointId": "SERIAL1@TYPE1",
     }
     assert call.kwargs["headers"]["authorization"] == "Atna|token"
+
+
+@pytest.mark.asyncio
+async def test_api_url_is_looked_up_once(endpoints):
+    login = make_login()
+
+    assert await AlexaAPI.disable_alarm(login, "idx-1")
+    assert await AlexaAPI.disable_alarm(login, "idx-2")
+    endpoints.assert_awaited_once()
+    assert str(login.session.put.call_args.args[0]).startswith(
+        "https://api.eu.amazonalexa.com/v1/alerts/alarms/idx-2"
+    )
+
+
+@pytest.mark.asyncio
+async def test_api_url_is_looked_up_again_once_the_token_expires(endpoints):
+    login = make_login()
+    login.expires_in = time.time() + 3600
+
+    assert await AlexaAPI.disable_alarm(login, "idx-1")
+    assert await AlexaAPI.disable_alarm(login, "idx-2")
+    endpoints.assert_awaited_once()
+
+    async def refresh(method, login, uri):
+        login.access_token = "Atna|refreshed"
+        login.expires_in = time.time() + 3600
+        return FakeResponse(json_body={"alexaApiUrl": "https://api.eu.amazonalexa.com"})
+
+    login.expires_in = time.time() - 1
+    endpoints.side_effect = refresh
+    assert await AlexaAPI.disable_alarm(login, "idx-3")
+    assert endpoints.await_count == 2
+    headers = login.session.put.call_args.kwargs["headers"]
+    assert headers["authorization"] == "Atna|refreshed"
+
+
+@pytest.mark.asyncio
+async def test_failed_api_url_lookup_is_not_cached(monkeypatch):
+    req = AsyncMock(return_value=None)
+    monkeypatch.setattr(AlexaAPI, "_static_request", req)
+    login = make_login()
+
+    assert not await AlexaAPI.disable_alarm(login, "idx-1")
+    req.return_value = FakeResponse(
+        json_body={"alexaApiUrl": "https://api.eu.amazonalexa.com/"}
+    )
+    assert await AlexaAPI.disable_alarm(login, "idx-1")
+    assert req.await_count == 2
+    assert (
+        str(login.session.put.call_args.args[0])
+        == "https://api.eu.amazonalexa.com/v1/alerts/alarms/idx-1/cancel"
+    )
 
 
 @pytest.mark.asyncio
@@ -131,6 +185,62 @@ async def test_enable_alarm_sends_request(endpoints):
         "extensions": [],
         "assets": [{"type": "TONE", "assetId": "system_alerts_melodic_01"}],
     }
+
+
+@pytest.mark.asyncio
+async def test_update_alarm_sends_request(endpoints):
+    login = make_login()
+
+    assert await AlexaAPI.update_alarm(login, "IDX1", "2026-10-22T08:15:00")
+    call = login.session.put.call_args
+    assert str(call.args[0]) == "https://api.eu.amazonalexa.com/v1/alerts/alarms/IDX1"
+    assert call.kwargs["json"] == {
+        "trigger": {"scheduledTime": "2026-10-22T08:15:00"},
+        "extensions": [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_update_alarm_with_recurrence_and_sound(endpoints):
+    login = make_login()
+    recurrence = {"freq": "WEEKLY", "byDay": ["MO", "FR"], "interval": 1}
+
+    assert await AlexaAPI.update_alarm(
+        login,
+        "IDX1",
+        "2026-10-23T08:15:00",
+        recurrence=recurrence,
+        sound_id="system_alerts_melodic_01",
+    )
+    assert login.session.put.call_args.kwargs["json"] == {
+        "trigger": {"scheduledTime": "2026-10-23T08:15:00", "recurrence": recurrence},
+        "extensions": [],
+        "assets": [{"type": "TONE", "assetId": "system_alerts_melodic_01"}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_update_alarm_rejected(endpoints):
+    assert not await AlexaAPI.update_alarm(
+        make_login(status=404), "IDX1", "2026-10-22T08:15:00"
+    )
+
+
+@pytest.mark.asyncio
+async def test_update_alarm_unauthorized(endpoints):
+    login = make_login(status=401)
+
+    with pytest.raises(AlexapyLoginError):
+        await AlexaAPI.update_alarm(login, "IDX1", "2026-10-22T08:15:00")
+
+
+@pytest.mark.asyncio
+async def test_update_alarm_no_api_url(monkeypatch):
+    monkeypatch.setattr(AlexaAPI, "_static_request", AsyncMock(return_value=None))
+    login = make_login()
+
+    assert not await AlexaAPI.update_alarm(login, "IDX1", "2026-10-22T08:15:00")
+    login.session.put.assert_not_awaited()
 
 
 @pytest.mark.asyncio
