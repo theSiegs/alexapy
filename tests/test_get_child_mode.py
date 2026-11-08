@@ -15,7 +15,13 @@ class FakeResponse:
 
 
 def make_login(*, email="user@example.com", url="amazon.de"):
-    return SimpleNamespace(email=email, url=url)
+    return SimpleNamespace(
+        email=email,
+        url=url,
+        resolve_parent_dashboard_host=AsyncMock(
+            return_value=f"{'eltern' if url == 'amazon.de' else 'parents'}.{url}"
+        ),
+    )
 
 
 @pytest.mark.asyncio
@@ -150,6 +156,7 @@ async def test_enable_child_mode_bootstraps_and_assigns(monkeypatch):
         email="user@example.com",
         url="amazon.de",
         _get_cookies_from_session=_cookies,
+        resolve_parent_dashboard_host=AsyncMock(return_value="eltern.amazon.de"),
     )
     req = AsyncMock(return_value=None)
     monkeypatch.setattr(AlexaAPI, "_static_request", req)
@@ -180,10 +187,10 @@ async def test_enable_child_mode_bootstraps_and_assigns(monkeypatch):
 @pytest.mark.asyncio
 async def test_parent_dashboard_subdomain_region():
     assert (
-        AlexaAPI._parent_dashboard_subdomain(SimpleNamespace(url="amazon.de"))
+        await AlexaAPI._parent_dashboard_subdomain(make_login(url="amazon.de"))
         == "eltern"
     )
     assert (
-        AlexaAPI._parent_dashboard_subdomain(SimpleNamespace(url="amazon.com"))
+        await AlexaAPI._parent_dashboard_subdomain(make_login(url="amazon.com"))
         == "parents"
     )
