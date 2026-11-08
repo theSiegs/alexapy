@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from alexapy.alexaapi import AlexaAPI
-from alexapy.errors import AlexapyLoginError
+from alexapy.errors import AlexapyLoginError, AlexapyTooManyRequestsError
 
 
 class FakeResponse:
@@ -149,6 +149,29 @@ async def test_disable_alarm_sends_request(endpoints):
 @pytest.mark.asyncio
 async def test_disable_alarm_rejected(endpoints):
     assert not await AlexaAPI.disable_alarm(make_login(status=404), "IDX1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "accepted"), [(204, True), (404, False)])
+async def test_skip_next_alarm_sends_request(endpoints, status, accepted):
+    login = make_login(status=status)
+    assert await AlexaAPI.skip_next_alarm(login, "IDX1") is accepted
+    endpoints.assert_awaited_once_with("get", login, "/api/endpoints")
+    login.session.put.assert_awaited_once()
+    request = login.session.put.call_args
+    assert str(request.args[0]) == (
+        "https://api.eu.amazonalexa.com/v1/alerts/alarms/IDX1/nextOccurrence/cancel"
+    )
+    assert request.kwargs["headers"]["authorization"] == login.access_token
+    assert request.kwargs["json"] is None
+
+
+@pytest.mark.asyncio
+async def test_skip_next_alarm_rate_limited(endpoints):
+    login = make_login(status=429)
+    with pytest.raises(AlexapyTooManyRequestsError):
+        await AlexaAPI.skip_next_alarm(login, "IDX1")
+    login.session.put.assert_awaited_once()
 
 
 @pytest.mark.asyncio
