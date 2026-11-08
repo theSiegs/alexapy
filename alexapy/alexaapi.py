@@ -2708,6 +2708,78 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
+    async def get_equalizer(
+        login: AlexaLogin, serial: str, device_type: str
+    ) -> dict[str, Any] | None:
+        """Get the bass, mid and treble of a device.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        serial (str): Device serial number
+        device_type (str): Device type
+
+        Returns dict with bass, mid and treble
+
+        """
+        response = await AlexaAPI._static_request(
+            "get", login, f"/api/equalizer/{serial}/{device_type}"
+        )
+        response_json, valid = await get_json_value(response, None, dict)
+        return response_json if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_equalizer(
+        login: AlexaLogin,
+        serial: str,
+        device_type: str,
+        bass: int,
+        mid: int,
+        treble: int,
+    ) -> bool:
+        """Set the bass, mid and treble of a device.
+
+        Amazon sets any band left out to 0, so all three are sent.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        serial (str): Device serial number
+        device_type (str): Device type
+        bass (int): Bass from -6 to 6
+        mid (int): Mid from -6 to 6
+        treble (int): Treble from -6 to 6
+
+        Returns True if successful
+
+        Raises:
+        ValueError: A band is not an integer from -6 to 6; nothing is sent.
+
+        """
+        for name, value in (("bass", bass), ("mid", mid), ("treble", treble)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(
+                    f"{name} must be an integer from -6 to 6, got {value!r}"
+                )
+            if not -6 <= value <= 6:
+                raise ValueError(f"{name} must be from -6 to 6, got {value}")
+        _LOGGER.debug(
+            "%s: Setting equalizer of %s to bass %s, mid %s, treble %s",
+            hide_email(login.email),
+            hide_serial(serial),
+            bass,
+            mid,
+            treble,
+        )
+        response = await AlexaAPI._static_request(
+            "post",
+            login,
+            f"/api/equalizer/{serial}/{device_type}",
+            data={"bass": bass, "mid": mid, "treble": treble},
+        )
+        return response is not None
+
+    @staticmethod
+    @_catch_all_exceptions
     async def clear_history(login: AlexaLogin, items: int = 50) -> bool:
         """Clear entries in history."""
         email = login.email
