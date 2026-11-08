@@ -1540,14 +1540,20 @@ class AlexaAPI:
         )
 
     @staticmethod
-    def _parent_dashboard_subdomain(login: AlexaLogin) -> str:
-        """Return the region subdomain of the Amazon Kids parent dashboard.
+    async def _parent_dashboard_subdomain(login: AlexaLogin) -> str | None:
+        """Return the discovered dashboard subdomain, or None if unavailable."""
+        host = await login.resolve_parent_dashboard_host()
+        return host.split(".", 1)[0] if host is not None else None
 
-        Amazon serves the parental-controls dashboard from a localized
-        subdomain (e.g. ``eltern.amazon.de`` in Germany, ``parents.amazon.com``
-        elsewhere).
+    @staticmethod
+    async def supports_child_profiles(login: AlexaLogin) -> bool:
+        """Return whether the child-profile dashboard hostname resolves in DNS.
+
+        This checks DNS only, not HTTP availability, account eligibility or support
+        for every Amazon Kids operation. Like AlexaLogin, the marketplace is a
+        bare Amazon domain; domain comparisons are case-insensitive.
         """
-        return {"amazon.de": "eltern"}.get(login.url, "parents")
+        return await AlexaAPI._parent_dashboard_subdomain(login) is not None
 
     @staticmethod
     @_catch_all_exceptions
@@ -1561,14 +1567,19 @@ class AlexaAPI:
         login (AlexaLogin): Successfully logged in AlexaLogin
 
         Returns:
-        Optional[list[dict]]: The CHILD household members, or None on error.
+        Optional[list[dict]]: The CHILD household members, [] if the dashboard
+        hostname is unavailable or there are no children, or None on error.
 
         """
+        sub_domain = await AlexaAPI._parent_dashboard_subdomain(login)
+        if sub_domain is None:
+            return []
+
         response = await AlexaAPI._static_request(
             "get",
             login,
             "/ajax/get-household-with-age",
-            sub_domain=AlexaAPI._parent_dashboard_subdomain(login),
+            sub_domain=sub_domain,
         )
         members, valid = await get_json_value(response, "members", list)
         if not valid or not members:
@@ -1588,15 +1599,20 @@ class AlexaAPI:
         device_type (str): The device type
 
         Returns:
-        Optional[str]: The child directedId, or None if unassigned/unknown.
+        Optional[str]: The child directedId, or None if unassigned, unknown,
+        or the dashboard hostname is unavailable.
 
         """
+        sub_domain = await AlexaAPI._parent_dashboard_subdomain(login)
+        if sub_domain is None:
+            return None
+
         response = await AlexaAPI._static_request(
             "get",
             login,
             "/ajax/get-oobe-device-data",
             query={"deviceId": serial, "deviceTypeId": device_type},
-            sub_domain=AlexaAPI._parent_dashboard_subdomain(login),
+            sub_domain=sub_domain,
         )
         value, _valid = await get_json_value(response, "childDirectedId", str)
         return value or None
@@ -1610,7 +1626,8 @@ class AlexaAPI:
 
         The parent dashboard uses its own CSRF token (``ft-panda-csrf-token``),
         which is seeded by loading the device onboarding page first; the token
-        is then echoed back in the ``x-amzn-csrf`` header.
+        is then echoed back in the ``x-amzn-csrf`` header. Unavailable
+        dashboard hostnames return None without making any requests.
 
         Args:
         login (AlexaLogin): Successfully logged in AlexaLogin
@@ -1619,7 +1636,10 @@ class AlexaAPI:
         child_directed_id (str): directedId of the child (see get_child_profiles)
 
         """
-        sub_domain = AlexaAPI._parent_dashboard_subdomain(login)
+        sub_domain = await AlexaAPI._parent_dashboard_subdomain(login)
+        if sub_domain is None:
+            return None
+        host = f"{sub_domain}.{login.url.lower()}"
         # Seed the parent-dashboard CSRF cookie (ft-panda-csrf-token).
         await AlexaAPI._static_request(
             "get",
@@ -1629,16 +1649,16 @@ class AlexaAPI:
         )
         additional_headers = {
             "Referer": (
-                f"https://{sub_domain}.{login.url}"
+                f"https://{host}"
                 f"/oobe/brownie/start/{device_type}/{serial}"
             ),
-            "Origin": f"https://{sub_domain}.{login.url}",
+            "Origin": f"https://{host}",
         }
         try:
             # The ft-panda-csrf-token cookie is scoped to the parent-dashboard
             # host, so it must be read for that host (not the default one).
             additional_headers["x-amzn-csrf"] = login._get_cookies_from_session(
-                f"{sub_domain}.{login.url}"
+                host
             )["ft-panda-csrf-token"].value
         except (KeyError, AttributeError):
             _LOGGER.debug(

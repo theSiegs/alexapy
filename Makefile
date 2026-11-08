@@ -33,6 +33,7 @@ setup_env:
 test:
 	poetry run pytest -vv -s --durations=20 -o faulthandler_timeout=60 \
 		tests/test_alarms.py \
+		tests/test_child_profiles.py \
 		tests/test_get_notifications_refactor.py \
 		tests/test_login_form_action.py \
 		tests/test_get_wake_words.py \
