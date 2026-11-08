@@ -2570,6 +2570,23 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
+    async def skip_next_alarm(login: AlexaLogin, notification_index: str) -> bool:
+        """Request cancellation of the next occurrence of a recurring alarm.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        notification_index (str): The alarm's notificationIndex
+
+        Returns True if the API accepted the request.
+
+        """
+        response = await AlexaAPI._alarm_request(
+            "put", login, f"/{notification_index}/nextOccurrence/cancel"
+        )
+        return response is not None and 200 <= response.status < 300
+
+    @staticmethod
+    @_catch_all_exceptions
     async def delete_notification(
         login: AlexaLogin, notification: dict[str, Any]
     ) -> bool:
