@@ -2,6 +2,19 @@
 
 <!--next-version-placeholder-->
 
+## v1.35.0 (2026-11-08)
+
+### Feature
+
+* Add equalizer get and set ([`df95b8d`](https://gitlab.com/keatontaylor/alexapy/-/commit/df95b8d391a41e04326bbf209ebc2e776535f7c3))
+* Support skipping the next recurring alarm ([`959b749`](https://gitlab.com/keatontaylor/alexapy/-/commit/959b749581aa5dc56aeb82268e40a19c8f723f0b))
+* Add update_alarm to change an alarm's time ([`796b051`](https://gitlab.com/keatontaylor/alexapy/-/commit/796b05136dab973f486472e151d0ee34550cc9d3))
+
+### Fix
+
+* Discover child-profile dashboards with cached async DNS ([`1e97666`](https://gitlab.com/keatontaylor/alexapy/-/commit/1e97666a3654eb55555eba7f15d843d8b20e0cb2))
+* Enable Amazon WAF interceptor for proxy login ([`dc14059`](https://gitlab.com/keatontaylor/alexapy/-/commit/dc14059a903a5c16fc9f03aad39bdfc6944ed094))
+
 ## v1.34.0 (2026-11-01)
 
 ### Feature
