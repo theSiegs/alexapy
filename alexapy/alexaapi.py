@@ -32,6 +32,7 @@ from .const import (
     DEFAULT_ACCEPT_LANGUAGE,
     DEFAULT_LOCALE,
     GQL_SMARTHOME_QUERY,
+    GQL_SMARTHOME_QUERY_LEGACY,
     USER_AGENT,
 )
 from .errors import (
@@ -71,6 +72,7 @@ class AlexaAPI:
 
     devices: ClassVar[dict[str, Any]] = {}
     wake_words: ClassVar[dict[str, Any]] = {}
+    _gql_legacy_accounts: ClassVar[set[str]] = set()
     _sequence_queue: ClassVar[dict[Any, list[dict[Any, Any]]]] = {}
     _sequence_lock: ClassVar[dict[Any, asyncio.Lock]] = {}
 
@@ -2299,16 +2301,65 @@ class AlexaAPI:
         Args:
         login (AlexaLogin): Successfully logged in AlexaLogin
 
-        Returns json
+        Returns:
+            Endpoint dictionaries containing model, dmsIdentifier and legacyAppliance,
+            or None when the response has no endpoint list. Model and identifier
+            metadata may be null. Only PLAIN model values are readable descriptions;
+            a model description does not necessarily include a hardware generation.
+            Match dmsIdentifier.deviceType and dsn to the REST deviceType and
+            serialNumber rather than matching by a customer-assigned device name.
+            If Amazon rejects the expanded query, the original legacy-only query is
+            used instead and the model and dmsIdentifier keys are absent.
 
         """
+        email = login.email
+        expanded = email not in AlexaAPI._gql_legacy_accounts
         response = await AlexaAPI._static_request(
-            "post", login, "/nexus/v1/graphql", data={"query": GQL_SMARTHOME_QUERY}
+            "post",
+            login,
+            "/nexus/v1/graphql",
+            data={
+                "query": GQL_SMARTHOME_QUERY if expanded else GQL_SMARTHOME_QUERY_LEGACY
+            },
         )
-        # _LOGGER.debug("%s: Response: %s", hide_email(login.email),
-        #               await response.json(content_type=None))
         result, *_ = await get_json_value(response, "data.endpoints.items", list)
+        if result is not None or not expanded:
+            return result
+        if await AlexaAPI._is_gql_throttled(response):
+            return None
+        # Amazon may reject the added metadata fields for some accounts or
+        # marketplaces; keep device discovery working with the original query.
+        _LOGGER.debug(
+            "%s: Expanded smart-home query failed; retrying with the legacy query",
+            hide_email(email),
+        )
+        response = await AlexaAPI._static_request(
+            "post",
+            login,
+            "/nexus/v1/graphql",
+            data={"query": GQL_SMARTHOME_QUERY_LEGACY},
+        )
+        result, *_ = await get_json_value(response, "data.endpoints.items", list)
+        if result is not None:
+            AlexaAPI._gql_legacy_accounts.add(email)
         return result
+
+    @staticmethod
+    async def _is_gql_throttled(response: ClientResponse | None) -> bool:
+        """Return True if a GraphQL response reports throttling."""
+        if response is None:
+            return False
+        try:
+            body = await response.json(content_type=None)
+        except Exception:
+            return False
+        errors = body.get("errors") if isinstance(body, dict) else None
+        return any(
+            isinstance(error, dict)
+            and isinstance(error.get("extensions"), dict)
+            and error["extensions"].get("errorCode") == "TOO_MANY_REQUESTS"
+            for error in errors or []
+        )
 
     @staticmethod
     @_catch_all_exceptions
