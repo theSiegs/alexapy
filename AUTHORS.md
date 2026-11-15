@@ -16,3 +16,4 @@
 - Frederic Chastagnol [GitHub](https://github.com/Fredo70) [GitLab](https://gitlab.com/Fredo70)
 - Nathan Spencer [GitHub](https://github.com/natekspencer) [GitLab](https://gitlab.com/natekspencer)
 - Anthony [GitHub](https://github.com/Herbertmt978)
+- Simon Roff [GitHub](https://github.com/BookCatKid) [GitLab](https://gitlab.com/BookCatKid)

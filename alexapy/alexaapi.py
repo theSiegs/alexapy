@@ -1681,15 +1681,22 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
-    async def get_wake_words(login: AlexaLogin) -> list[dict[str, Any]] | None:
+    async def get_wake_words(
+        login: AlexaLogin, *, cached: bool = True
+    ) -> list[dict[str, Any]] | None:
         """Get the wake words for the devices."""
         response = await AlexaAPI._static_request(
-            "get", login, "/api/wake-word", query={"cached": "true"}
+            "get",
+            login,
+            "/api/wake-word",
+            query={"cached": "true" if cached else "false"},
         )
 
         wake_words, valid = await get_json_value(response, "wakeWords", list)
 
         if not valid or not wake_words:
+            if not cached:
+                return [] if valid else None
             # Lightweight diagnostics without leaking payload contents
             try:
                 body = await response.json(content_type=None)
@@ -1715,6 +1722,75 @@ class AlexaAPI:
 
         AlexaAPI.wake_words[login.email] = wake_words
         return wake_words
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_available_wake_words(
+        login: AlexaLogin, serial: str, device_type: str, software_version: str
+    ) -> list[str] | None:
+        """Get wake words supported by the device and its current locale."""
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/wake-words-locale",
+            query={
+                "deviceSerialNumber": serial,
+                "deviceType": device_type,
+                "softwareVersion": software_version,
+            },
+        )
+        words, valid = await get_json_value(response, "wakeWords", list)
+        if not valid or not all(isinstance(word, str) for word in words):
+            return None
+        return words
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_wake_word(login: AlexaLogin, serial: str, wake_word: str) -> bool:
+        """Change a device's wake word and verify that it has been applied.
+
+        Wake words are sent in the upper case form Amazon uses, so the lower case
+        value returned by ``find_wake_word()`` is accepted. Returns False if the
+        device is unknown, the update is rejected, or the new wake word is not
+        read back within about 80 seconds; in the last case the change may still
+        be applied later.
+        """
+        if not isinstance(wake_word, str) or not wake_word.strip():
+            return False
+        wake_word = wake_word.strip().upper()
+        models = await AlexaAPI.get_wake_words(login, cached=False)
+        model = next(
+            (
+                item
+                for item in models or []
+                if isinstance(item, dict) and item.get("deviceSerialNumber") == serial
+            ),
+            None,
+        )
+        if model is None or not isinstance(model.get("wakeWord"), str):
+            return False
+        if model["wakeWord"] == wake_word:
+            return True
+        response = await AlexaAPI._static_request(
+            "put",
+            login,
+            f"/api/wake-word/{serial}",
+            data={**model, "wakeWord": wake_word},
+        )
+        if response is None or not 200 <= response.status < 300:
+            return False
+        # The official app re-reads uncached device state after these delays.
+        for delay in (0.5, 5, 15, 30, 30):
+            await asyncio.sleep(delay)
+            models = await AlexaAPI.get_wake_words(login, cached=False)
+            if any(
+                isinstance(item, dict)
+                and item.get("deviceSerialNumber") == serial
+                and item.get("wakeWord") == wake_word
+                for item in models or []
+            ):
+                return True
+        return False
 
     @staticmethod
     @_catch_all_exceptions
