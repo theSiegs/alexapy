@@ -2648,6 +2648,165 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
+    async def get_ascending_alarm_states(
+        login: AlexaLogin,
+    ) -> list[dict[str, Any]] | None:
+        """Get whether ascending alarm volume is on for all devices.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+
+        Returns list of device states with ascendingAlarmEnabled
+
+        """
+        response = await AlexaAPI._static_request("get", login, "/api/ascending-alarm")
+        states, valid = await get_json_value(response, "ascendingAlarmModelList", list)
+        return states if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_ascending_alarm(
+        login: AlexaLogin, serial: str, device_type: str, enabled: bool
+    ) -> bool:
+        """Turn ascending alarm volume on or off for a device.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        serial (str): Device serial number
+        device_type (str): Device type
+        enabled (bool): True to start alarms quietly and get louder
+
+        Returns True if successful
+
+        """
+        _LOGGER.debug(
+            "%s: Setting ascending alarm of %s to %s",
+            hide_email(login.email),
+            hide_serial(serial),
+            enabled,
+        )
+        response = await AlexaAPI._static_request(
+            "put",
+            login,
+            f"/api/ascending-alarm/{serial}",
+            data={
+                "deviceSerialNumber": serial,
+                "deviceType": device_type,
+                "ascendingAlarmEnabled": enabled,
+            },
+        )
+        return response is not None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_notification_sounds(
+        login: AlexaLogin,
+        serial: str,
+        device_type: str,
+        software_version: str,
+        notification_type: str = "Alarm",
+    ) -> list[dict[str, Any]] | None:
+        """Get the sounds a device can use for alarms or timers.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        serial (str): Device serial number
+        device_type (str): Device type
+        software_version (str): Device software version
+        notification_type (str): "Alarm" or "Timer"
+
+        Returns list of sounds with id and displayName
+
+        """
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/notification/sounds",
+            query={
+                "deviceType": device_type,
+                "deviceSerialNumber": serial,
+                "softwareVersion": software_version,
+                "alertType": notification_type,
+            },
+        )
+        sounds, valid = await get_json_value(response, "notificationSounds", list)
+        return sounds if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_default_notification_sound(
+        login: AlexaLogin,
+        serial: str,
+        device_type: str,
+        notification_type: str = "Alarm",
+    ) -> dict[str, Any] | None:
+        """Get the default alarm or timer sound of a device.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        serial (str): Device serial number
+        device_type (str): Device type
+        notification_type (str): "Alarm" or "Timer"
+
+        Returns sound with id and displayName
+
+        """
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/notification/default-sound",
+            query={
+                "deviceType": device_type,
+                "deviceSerialNumber": serial,
+                "notificationType": notification_type,
+            },
+        )
+        sound, valid = await get_json_value(response, "defaultNotificationSound", dict)
+        return sound if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_default_notification_sound(
+        login: AlexaLogin,
+        serial: str,
+        device_type: str,
+        sound_id: str,
+        notification_type: str = "Alarm",
+    ) -> bool:
+        """Set the default alarm or timer sound of a device.
+
+        Args:
+        login (AlexaLogin): Successfully logged in AlexaLogin
+        serial (str): Device serial number
+        device_type (str): Device type
+        sound_id (str): Sound id from get_notification_sounds()
+        notification_type (str): "Alarm" or "Timer"
+
+        Returns True if successful
+
+        """
+        _LOGGER.debug(
+            "%s: Setting default %s sound of %s to %s",
+            hide_email(login.email),
+            notification_type,
+            hide_serial(serial),
+            sound_id,
+        )
+        response = await AlexaAPI._static_request(
+            "put",
+            login,
+            "/api/notification/default-sound",
+            data={
+                "deviceType": device_type,
+                "deviceSerialNumber": serial,
+                "notificationType": notification_type,
+                "soundId": sound_id,
+            },
+        )
+        return response is not None
+
+    @staticmethod
+    @_catch_all_exceptions
     async def get_notification_states(
         login: AlexaLogin,
     ) -> list[dict[str, Any]] | None:
