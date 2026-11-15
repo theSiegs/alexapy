@@ -1796,6 +1796,69 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
+    async def get_personality_styles(
+        login: AlexaLogin, device_account_id: str, locale: str
+    ) -> dict[str, Any] | None:
+        """Return the current and available personality styles for a device.
+
+        Returns the response containing ``curatedStyle`` and
+        ``allCuratedStyles``, or None if the response is invalid.
+        """
+        response = await AlexaAPI._static_request(
+            "get", login,
+            "/api/personality/v1/getstyle/"
+            + urllib.parse.quote(device_account_id, safe=""),
+            additional_headers={"Accept-Language": locale},
+        )
+        result, valid = await get_json_value(response, None, dict)
+        if not valid or not isinstance(result.get("allCuratedStyles"), list):
+            return None
+        if not isinstance(result.get("curatedStyle"), str):
+            return None
+        return result
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_personality_style(
+        login: AlexaLogin, device_account_id: str, style_id: str, locale: str
+    ) -> bool:
+        """Set an unrestricted supported style and confirm it by reading back.
+
+        Surrounding whitespace is ignored, but style IDs are case-sensitive.
+        Returns False for invalid or unsupported styles, styles requiring
+        consent, rejected updates, or changes not confirmed by a fresh read.
+        An unconfirmed change may still be applied later.
+        """
+        if not isinstance(style_id, str) or not style_id.strip():
+            return False
+        style_id = style_id.strip()
+        current = await AlexaAPI.get_personality_styles(
+            login, device_account_id, locale
+        )
+        if current is None:
+            return False
+        if not any(
+            isinstance(style, dict) and style.get("id") == style_id
+            and not style.get("restrictedAccess")
+            for style in current["allCuratedStyles"]
+        ):
+            return False
+        if current["curatedStyle"] == style_id:
+            return True
+        response = await AlexaAPI._static_request(
+            "post", login, "/api/personality/v1/setstyle",
+            data={"deviceAccountId": device_account_id, "curatedStyle": style_id},
+            additional_headers={"Accept-Language": locale},
+        )
+        if response is None or not 200 <= response.status < 300:
+            return False
+        updated = await AlexaAPI.get_personality_styles(
+            login, device_account_id, locale
+        )
+        return updated is not None and updated["curatedStyle"] == style_id
+
+    @staticmethod
+    @_catch_all_exceptions
     async def find_wake_word(login: AlexaLogin, serial: str) -> str | None:
         """Find the wake word associated to a device."""
         wake_words = (
