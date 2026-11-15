@@ -2,6 +2,13 @@
 
 <!--next-version-placeholder-->
 
+## v1.36.0 (2026-11-15)
+
+### Feature
+
+* Expose GraphQL endpoint model and device metadata ([`85b02eb`](https://gitlab.com/keatontaylor/alexapy/-/commit/85b02ebb03459361dd072d62b03a5bc915afd23b))
+* Add ascending alarm and default alarm sound get and set ([`1ea345d`](https://gitlab.com/keatontaylor/alexapy/-/commit/1ea345d5ceff1a82636d2c2640d257be8757ae4e))
+
 ## v1.35.0 (2026-11-08)
 
 ### Feature
