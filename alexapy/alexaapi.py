@@ -421,7 +421,8 @@ class AlexaAPI:
         additional_headers: dict[str, str] | None = None,
         query: dict[str, str | int] | None = None,
         sub_domain: str = "alexa",
-    ) -> ClientResponse | None:
+        with_status: bool = False,
+    ) -> tuple[int, ClientResponse] | ClientResponse | None:
         async with login._oauth_lock:
             if login.expires_in and (login.expires_in - time.time() < 0):
                 _LOGGER.debug(
@@ -573,10 +574,18 @@ class AlexaAPI:
                         additional_headers=additional_headers,
                         query=query,
                         sub_domain=sub_domain,
+                        with_status=with_status,
                     )
                 finally:
                     login._rate_retry_inflight = False
 
+        if with_status:
+            if response.status == 401:
+                # A 401 that survives the retry is a login failure, not a status.
+                return await AlexaAPI._process_response(response, login)
+            if login.stats:
+                login.stats["api_calls"] += 1
+            return response.status, response
         return await AlexaAPI._process_response(response, login)
 
     @_catch_all_exceptions
@@ -2272,6 +2281,63 @@ class AlexaAPI:
         )
         response_json, *_ = await get_json_value(response, None, dict)
         return response_json
+
+    @staticmethod
+    async def get_device_setting(
+        login: AlexaLogin, device_account_id: str, setting: str
+    ) -> tuple[int, Any]:
+        """Return (HTTP status, decoded value) for one device setting.
+
+        A 400 status means Amazon does not support the setting on the device.
+        Other non-200 statuses are temporary and can be retried. A 401 that
+        persists after the retry raises AlexapyLoginError and marks the login
+        as failed, as for every other request. The response is released before
+        returning.
+        """
+        if not device_account_id:
+            return 0, None
+        result = await AlexaAPI._static_request(
+            "get",
+            login,
+            f"/api/v1/devices/{urllib.parse.quote(device_account_id, safe='')}"
+            f"/settings/{urllib.parse.quote(setting, safe='')}",
+            with_status=True,
+        )
+        if result is None:  # pragma: no cover - defensive
+            return 0, None
+        status, response = result
+        try:
+            if status != 200:
+                return status, None
+            try:
+                data = await response.json(content_type=None)
+            except (TypeError, ValueError):
+                return status, None
+            value = data.get("value") if isinstance(data, dict) else None
+            if isinstance(value, str):
+                with contextlib.suppress(TypeError, ValueError):
+                    value = json.loads(value)
+            if value is None or isinstance(value, (dict, list)):
+                return status, None
+            return status, value
+        finally:
+            response.release()
+
+    @staticmethod
+    async def set_device_setting(
+        login: AlexaLogin, device_account_id: str, setting: str, value: Any
+    ) -> bool:
+        """Write one device setting and return whether Amazon accepted it."""
+        if not device_account_id:
+            return False
+        response = await AlexaAPI._static_request(
+            "put",
+            login,
+            f"/api/v1/devices/{urllib.parse.quote(device_account_id, safe='')}"
+            f"/settings/{urllib.parse.quote(setting, safe='')}",
+            data={"value": json.dumps(value)},
+        )
+        return response is not None
 
     @staticmethod
     @_catch_all_exceptions
