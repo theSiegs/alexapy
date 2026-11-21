@@ -33,6 +33,8 @@ setup_env:
 test:
 	poetry run pytest -vv -s --durations=20 -o faulthandler_timeout=60 \
 		tests/test_alexaproxy.py \
+		tests/test_rvh_pagination.py \
+		tests/test_history_pages.py \
 		tests/test_device_metadata.py \
 		tests/test_alarm_sound_settings.py \
 		tests/test_alarms.py \
