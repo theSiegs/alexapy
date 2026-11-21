@@ -2,6 +2,14 @@
 
 <!--next-version-placeholder-->
 
+## v1.37.0 (2026-11-21)
+
+### Feature
+
+* Expose device setting HTTP status ([`4639c83`](https://gitlab.com/keatontaylor/alexapy/-/commit/4639c833cea368b881d594d7f71746ca767b5db3))
+* Expose normalized customer-history pages with scoped continuation ([`8bd5cdf`](https://gitlab.com/keatontaylor/alexapy/-/commit/8bd5cdfdd05446662d0f923272f3876409266c8b))
+* Add Alexa personality style selection ([`9c6d09f`](https://gitlab.com/keatontaylor/alexapy/-/commit/9c6d09fa72a4fecd5a781815256db34cd15ba04d))
+
 ## v1.36.0 (2026-11-15)
 
 ### Feature
