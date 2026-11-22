@@ -41,6 +41,7 @@ test:
 		tests/test_alarms.py \
 		tests/test_equalizer.py \
 		tests/test_child_profiles.py \
+		tests/test_request_profiles.py \
 		tests/test_get_notifications_refactor.py \
 		tests/test_login_form_action.py \
 		tests/test_get_wake_words.py \
