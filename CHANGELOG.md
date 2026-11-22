@@ -2,6 +2,13 @@
 
 <!--next-version-placeholder-->
 
+## v1.37.1 (2026-11-22)
+
+### Fix
+
+* Validate Alexa cookies before replacing authentication state ([`7b23371`](https://gitlab.com/keatontaylor/alexapy/-/commit/7b233714a735c220709b4f9f20e617902832c3cc))
+* Use PitanguiBridge user agent for Alexa API requests ([`fc84165`](https://gitlab.com/keatontaylor/alexapy/-/commit/fc84165ec63d104bada5a825a67f52a6c74eaf49))
+
 ## v1.37.0 (2026-11-21)
 
 ### Feature
