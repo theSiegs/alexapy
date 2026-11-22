@@ -46,15 +46,16 @@ from yarl import URL
 
 from .const import (
     APP_NAME,
-    CALL_VERSION,
     COOKIE_SERIALIZATION_FORMAT,
     COOKIE_SERIALIZATION_VERSION,
     EXCEPTION_TEMPLATE,
     LOCALE_KEY,
+    LOGIN_APP_VERSION,
+    LOGIN_BROWSER_USER_AGENT,
+    LOGIN_WEBVIEW_USER_AGENT,
     PARENT_DASHBOARD_DNS_RETRY_SECONDS,
     PARENT_DASHBOARD_SUBDOMAIN_DEFAULT,
     PARENT_DASHBOARD_SUBDOMAIN_EXCEPTIONS,
-    USER_AGENT,
 )
 from .errors import AlexapyPyotpInvalidKey
 from .helpers import (
@@ -431,7 +432,7 @@ class AlexaLogin:
 
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         url: str,
         email: str,
@@ -442,8 +443,14 @@ class AlexaLogin:
         oauth: dict[Any, Any] | None = None,
         uuid: str | None = None,
         oauth_login: bool = True,
+        *,
+        experimental_api_user_agent: bool | None = None,
+        experimental_notifications: bool | None = None,
     ) -> None:
-        """Set up initial connection and log in."""
+        """Set up initial connection and log in.
+
+        The two experimental keyword arguments are deprecated and ignored.
+        """
         oauth = oauth or {}
 
         self.reported_account_domain: str | None = None
@@ -1002,7 +1009,7 @@ class AlexaLogin:
             path = (
                 self._prefix
                 + domain
-                + f"/api/users/me?platform=ios&version={CALL_VERSION}"
+                + f"/api/users/me?platform=ios&version={LOGIN_APP_VERSION}"
             )
 
             self._log_cookies_for_url(path)
@@ -1089,29 +1096,17 @@ class AlexaLogin:
 
     def _create_session(self, force=False) -> None:
         if not self._session or force:
-            #  define session headers
-            if self.oauth_login:
-                self._headers = {
-                    "User-Agent": USER_AGENT,
-                    # "User-Agent": (
-                    #     "Mozilla/5.0 (iPhone; CPU iPhone OS 13_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 PitanguiBridge/2.2.345247.0-[HARDWARE=iPhone10_4][SOFTWARE=13.5.1]" # noqa: E501
-                    # ),
-                    "Accept": ("*/*"),
-                    "Accept-Language": "*",
-                    "DNT": "1",
-                    "Upgrade-Insecure-Requests": "1",
-                    # "authority": "www.amazon.com",
-                }
-            else:
-                self._headers = {
-                    "User-Agent": (
-                        "Mozilla/5.0 (iPhone; CPU iPhone OS 13_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 PitanguiBridge/2.2.345247.0-[HARDWARE=iPhone10_4][SOFTWARE=13.5.1]"  # noqa: E501
-                    ),
-                    "Accept": ("*/*"),
-                    "Accept-Language": "*",
-                    "DNT": "1",
-                    "Upgrade-Insecure-Requests": "1",
-                }
+            self._headers = {
+                "User-Agent": (
+                    LOGIN_WEBVIEW_USER_AGENT
+                    if self.oauth_login
+                    else LOGIN_BROWSER_USER_AGENT
+                ),
+                "Accept": "*/*",
+                "Accept-Language": "*",
+                "DNT": "1",
+                "Upgrade-Insecure-Requests": "1",
+            }
             #  initiate session
             self._session = aiohttp.ClientSession(headers=self._headers)
 
@@ -1416,7 +1411,7 @@ class AlexaLogin:
             "device_user_dictionary": [],
             "device_registration_data": {"software_version": "1"},
             "app_identifier": {
-                "app_version": CALL_VERSION,
+                "app_version": LOGIN_APP_VERSION,
                 "bundle_id": "com.amazon.echo",
             },
         }
@@ -1440,7 +1435,7 @@ class AlexaLogin:
                 "cookies": {"website_cookies": cookies_list, "domain": f".{url}"},
                 "registration_data": {
                     "domain": "Device",
-                    "app_version": CALL_VERSION,
+                    "app_version": LOGIN_APP_VERSION,
                     "device_type": "A2IVLV5VM2W81",
                     "device_name": f"%FIRST_NAME%\u0027s%DUPE_STRATEGY_1ST%{APP_NAME}",
                     "os_version": "16.6",
@@ -1766,7 +1761,7 @@ class AlexaLogin:
             ],
         }
         headers = {
-            "User-Agent": USER_AGENT,
+            "User-Agent": LOGIN_WEBVIEW_USER_AGENT,
             "Accept-Language": "en-US",
             "Accept-Charset": "utf-8",
             "Connection": "keep-alive",
@@ -1809,7 +1804,7 @@ class AlexaLogin:
             return False
         data = {
             "app_name": APP_NAME,
-            "app_version": CALL_VERSION,
+            "app_version": LOGIN_APP_VERSION,
             "di.sdk.version": "6.12.4",
             "source_token": self.refresh_token,
             "package_name": "com.amazon.echo",
@@ -1822,7 +1817,7 @@ class AlexaLogin:
             "current_version": "6.12.4",
             "previous_version": "6.12.4",
         }
-         # Ensure data dictionary is compiled...
+        # Ensure data dictionary is compiled...
         try:
             # Check explicitly if the session was closed outside of our scope
             if self._session is None or self._session.closed:
@@ -1904,7 +1899,7 @@ class AlexaLogin:
             return False
         data = {
             "app_name": APP_NAME,
-            "app_version": CALL_VERSION,
+            "app_version": LOGIN_APP_VERSION,
             "di.sdk.version": "6.12.4",
             "domain": f".{self.url}",
             "source_token": self.refresh_token,
@@ -2034,11 +2029,11 @@ class AlexaLogin:
             "x-amzn-identity-auth-domain": f"api.{self.url}",
             "Connection": "keep-alive",
             "Accept": "*/*",
-            "User-Agent": USER_AGENT,
+            "User-Agent": LOGIN_WEBVIEW_USER_AGENT,
             "Accept-Language": "en-US",
         }
         response = await self._session.get(
-            f"{self._prefix}{self.url}/api/users/me?platform=ios&version={CALL_VERSION}",
+            f"{self._prefix}{self.url}/api/users/me?platform=ios&version={LOGIN_APP_VERSION}",
             headers=headers,
         )
 
@@ -2066,11 +2061,7 @@ class AlexaLogin:
             )
             return False
 
-        _LOGGER.debug(
-            "Domain %s matches reported account domain: %s",
-            self.url,
-            domain
-        )
+        _LOGGER.debug("Domain %s matches reported account domain: %s", self.url, domain)
         return True
 
     async def _process_resp(self, resp) -> str:

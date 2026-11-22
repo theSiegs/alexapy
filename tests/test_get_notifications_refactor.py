@@ -6,7 +6,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from alexapy.alexaapi import AlexaAPI
-from alexapy.const import ALEXA_API_BASE, API_USER_AGENT, DEFAULT_ACCEPT_LANGUAGE
+from alexapy.const import (
+    ALEXA_API_BASE,
+    DEFAULT_ACCEPT_LANGUAGE,
+    PITANGUI_API_USER_AGENT,
+)
 from alexapy.errors import AlexapyLoginError
 
 
@@ -69,10 +73,7 @@ async def test_get_alexa_api_base_raises_if_session_closed():
 @pytest.mark.asyncio
 async def test_get_alexa_api_base_discovers_from_api_endpoints():
     login = make_login(url="amazon.ca")
-    # MR expects JSON like {"endpoints": {"alexaApiUrl": "https://na-api-alexa.amazon.com/"}}
-    body = json.dumps(
-        {"endpoints": {"alexaApiUrl": "https://na-api-alexa.amazon.com/"}}
-    )
+    body = json.dumps({"websiteApiUrl": "https://na-api-alexa.amazon.com/"})
     login.session.get.return_value = FakeResponse(status=200, body=body)
 
     got = await AlexaAPI._get_alexa_api_base(login)
@@ -155,7 +156,7 @@ async def test_get_notifications_builds_headers_cookie_csrf_and_referer(monkeypa
 
     assert headers["Cookie"] == "foo=bar"
     assert headers["anti-csrftoken-a2z"] == "TOKEN123"
-    assert headers["User-Agent"] == API_USER_AGENT
+    assert headers["User-Agent"] == PITANGUI_API_USER_AGENT
     assert headers["Accept"] == "application/json"
     assert headers["Connection"] == "keep-alive"
     assert headers["Referer"] == "https://alexa.amazon.ca/spa/index.html"
@@ -253,3 +254,63 @@ async def test_get_notifications_raises_connection_error(monkeypatch):
     # If you want to enforce only that behavior, keep this as a generic exception.
     with pytest.raises(Exception):  # noqa: B017 - deliberately generic, see comment above
         await AlexaAPI.get_notifications(login)
+
+
+@pytest.mark.parametrize("domain", ["amazon.de", "amazon.co.uk", "amazon.fr"])
+async def test_european_regional_fallback(domain):
+    login = make_login(url=domain)
+    login.session.get.return_value = FakeResponse(status=404)
+    assert await AlexaAPI._get_alexa_api_base(login) == ALEXA_API_BASE[".de"]
+
+
+async def test_discovery_uses_website_api_url_and_modern_identity():
+    login = make_login(url="amazon.de", headers={"user-agent": "login"})
+    login.session.get.return_value = FakeResponse(
+        body=json.dumps(
+            {
+                "websiteApiUrl": "https://website.example/",
+                "alexaApiUrl": "https://alarms.example",
+            }
+        )
+    )
+    assert await AlexaAPI._get_alexa_api_base(login) == "https://website.example"
+    call = login.session.get.await_args
+    assert str(call.args[0]) == "https://alexa.amazon.de/api/endpoints"
+    assert call.kwargs["headers"].getall("User-Agent") == [PITANGUI_API_USER_AGENT]
+    assert login._headers == {"user-agent": "login"}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (200, '{"notifications":[]}', []),
+        (200, '{"notifications":[{"id":"one"}]}', [{"id": "one"}]),
+        (200, '{"notifications":null}', None),
+        (401, "Unauthorized", None),
+        (403, "Forbidden", None),
+        (400, "Rate exceeded", None),
+        (429, "Too many requests", None),
+        (503, "Unavailable", None),
+    ],
+)
+async def test_notifications_make_one_request_with_pitangui(status, body, expected):
+    login = make_login(url="amazon.de")
+    login._alexa_api_url = ALEXA_API_BASE[".de"]
+    login.session.get.return_value = FakeResponse(
+        status=status, body=body, reason="Unauthorized" if status == 401 else "OK"
+    )
+
+    if status == 401:
+        with pytest.raises(AlexapyLoginError, match="Unauthorized"):
+            await AlexaAPI.get_notifications(login)
+    else:
+        assert await AlexaAPI.get_notifications(login) == expected
+    assert login.status["login_successful"] is (status != 401)
+    login.session.get.assert_awaited_once()
+    request = login.session.get.await_args
+    assert request.kwargs["headers"]["User-Agent"] == PITANGUI_API_USER_AGENT
+    assert request.args[0].path == "/api/notifications"
+    assert request.args[0].query["cached"] == "true"
+    if status != 401:
+        assert await AlexaAPI.get_notifications(login) is None
+        login.session.get.assert_awaited_once()
