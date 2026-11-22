@@ -15,6 +15,7 @@ stages:
   - test
   - stage
   - build
+  - sync
 
 before_script:
   - python -V
@@ -92,12 +93,30 @@ bump_and_publish:
       else
         poetry config http-basic.pypi $PYPI_USERNAME $PYPI_PASSWORD
         poetry publish --build
-        DEV_URL=https://${GL_TOKEN}@gitlab.com/keatontaylor/alexapy.git
-        git push $DEV_URL HEAD:dev || echo "dev sync skipped (not ff)"
       fi
-    # - git push origin HEAD:dev
   artifacts:
     paths:
       - dist
+  only:
+    - master@keatontaylor/alexapy
+
+# Fast-forward dev to master after a release so dev carries the semantic-release
+# version bump. Separate job so it can be retried without re-publishing to PyPI.
+# Needs CI job token git push allowed and dev push allowed for the pipeline user;
+# if not, the job fails with git's real error (allow_failure keeps the release green).
+sync_dev:
+  stage: sync
+  needs:
+    - bump_and_publish
+  before_script: []
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
+    GIT_SUBMODULE_STRATEGY: none
+  script:
+    # Use the master tip (includes the "[skip ci] X.Y.Z" bump commit), not the pipeline SHA.
+    - git fetch origin master dev
+    - git push "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" origin/master:refs/heads/dev
+  allow_failure: true
   only:
     - master@keatontaylor/alexapy
