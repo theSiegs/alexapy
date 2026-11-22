@@ -1,6 +1,5 @@
 """Tests for device setting requests and status handling."""
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -48,10 +47,9 @@ def make_login(*, responses=None):
         url="amazon.com",
         session=session,
         access_token=None,
-        expires_in=None,
         _ssl=None,
         _headers={},
-        _oauth_lock=asyncio.Lock(),
+        _refresh_session_if_expired=AsyncMock(return_value=None),
         close_requested=False,
         stats=None,
         status={"login_successful": True},

@@ -44,6 +44,7 @@ test:
 		tests/test_request_profiles.py \
 		tests/test_get_notifications_refactor.py \
 		tests/test_login_form_action.py \
+		tests/test_cookie_auth.py \
 		tests/test_get_wake_words.py \
 		tests/test_wake_word_settings.py \
 		tests/test_personality_styles.py \

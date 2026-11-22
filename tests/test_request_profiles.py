@@ -178,6 +178,7 @@ async def test_static_reauth_retry_keeps_profile_and_refreshes_csrf(csrf_header)
         return True
 
     login.test_loggedin = test_loggedin
+    login._refresh_session_if_expired = AsyncMock()
     login.get_csrf_token = AsyncMock(return_value="refreshed")
     login._get_cookies_from_session = lambda host: {
         "ft-panda-csrf-token": SimpleNamespace(value=f"refreshed:{host}")

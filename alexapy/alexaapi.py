@@ -292,30 +292,6 @@ class AlexaAPI:
 
         return refreshed
 
-    @staticmethod
-    async def _refresh_api_session(login: AlexaLogin) -> None:
-        """Refresh expired OAuth state and associated session cookies."""
-        async with login._oauth_lock:
-            if login.expires_in and (login.expires_in - time.time() < 0):
-                _LOGGER.debug(
-                    "%s: Detected access token expiration; refreshing",
-                    hide_email(login.email),
-                )
-                if (
-                    await login.refresh_access_token()
-                    and await login.exchange_token_for_cookies()
-                    and await login.get_csrf()
-                ):
-                    await login.finalize_login()
-                else:
-                    _LOGGER.debug(
-                        "%s: Unable to refresh oauth",
-                        hide_email(login.email),
-                    )
-                    login.access_token = None
-                    login.refresh_token = None
-                    login.expires_in = None
-
     @backoff.on_exception(
         _min_expo_wait(random.uniform(0.5, 1.5)),
         (AlexapyTooManyRequestsError, AlexapyConnectionError, ClientConnectionError),
@@ -332,7 +308,7 @@ class AlexaAPI:
         data: dict[str, str] | None = None,
         query: dict[str, str | int] | None = None,
     ) -> ClientResponse | None:
-        await self._refresh_api_session(self._login)
+        await self._login._refresh_session_if_expired()
         if method == "get":
             if query and not query.get("_"):
                 query["_"] = math.floor(time.time() * 1000)
@@ -436,7 +412,7 @@ class AlexaAPI:
         sub_domain: str = "alexa",
         with_status: bool = False,
     ) -> tuple[int, ClientResponse] | ClientResponse | None:
-        await AlexaAPI._refresh_api_session(login)
+        await login._refresh_session_if_expired()
         session = login.session
         url: URL = URL("https://" + sub_domain + "." + login.url + uri).update_query(
             query
