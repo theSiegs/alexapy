@@ -2,6 +2,79 @@
 
 <!--next-version-placeholder-->
 
+## v1.37.0 (2026-11-21)
+
+### Feature
+
+* Expose device setting HTTP status ([`4639c83`](https://gitlab.com/keatontaylor/alexapy/-/commit/4639c833cea368b881d594d7f71746ca767b5db3))
+* Expose normalized customer-history pages with scoped continuation ([`8bd5cdf`](https://gitlab.com/keatontaylor/alexapy/-/commit/8bd5cdfdd05446662d0f923272f3876409266c8b))
+* Add Alexa personality style selection ([`9c6d09f`](https://gitlab.com/keatontaylor/alexapy/-/commit/9c6d09fa72a4fecd5a781815256db34cd15ba04d))
+
+## v1.36.0 (2026-11-15)
+
+### Feature
+
+* Expose GraphQL endpoint model and device metadata ([`85b02eb`](https://gitlab.com/keatontaylor/alexapy/-/commit/85b02ebb03459361dd072d62b03a5bc915afd23b))
+* Add ascending alarm and default alarm sound get and set ([`1ea345d`](https://gitlab.com/keatontaylor/alexapy/-/commit/1ea345d5ceff1a82636d2c2640d257be8757ae4e))
+
+## v1.35.0 (2026-11-08)
+
+### Feature
+
+* Add equalizer get and set ([`df95b8d`](https://gitlab.com/keatontaylor/alexapy/-/commit/df95b8d391a41e04326bbf209ebc2e776535f7c3))
+* Support skipping the next recurring alarm ([`959b749`](https://gitlab.com/keatontaylor/alexapy/-/commit/959b749581aa5dc56aeb82268e40a19c8f723f0b))
+* Add update_alarm to change an alarm's time ([`796b051`](https://gitlab.com/keatontaylor/alexapy/-/commit/796b05136dab973f486472e151d0ee34550cc9d3))
+
+### Fix
+
+* Discover child-profile dashboards with cached async DNS ([`1e97666`](https://gitlab.com/keatontaylor/alexapy/-/commit/1e97666a3654eb55555eba7f15d843d8b20e0cb2))
+* Enable Amazon WAF interceptor for proxy login ([`dc14059`](https://gitlab.com/keatontaylor/alexapy/-/commit/dc14059a903a5c16fc9f03aad39bdfc6944ed094))
+
+## v1.34.0 (2026-11-01)
+
+### Feature
+
+* Add alarm create, enable, disable and delete ([`c30ea69`](https://gitlab.com/keatontaylor/alexapy/-/commit/c30ea698ed02fe6e89e0e9cdc26655005f9068a7))
+
+## v1.33.0 (2026-10-22)
+
+### Feature
+
+* Add notification volume get and set ([`d5d10ca`](https://gitlab.com/keatontaylor/alexapy/-/commit/d5d10ca98c8228f9b02f6758068895cfd85607ea))
+
+### Fix
+
+* Bump aiofiles max version ([`699830f`](https://gitlab.com/keatontaylor/alexapy/-/commit/699830f6bf86bae45c094161afbbce95594a8af2))
+
+## v1.32.0 (2026-10-16)
+
+### Feature
+
+* Retain the normalized domain from `/api/users/me` response on `AlexaLogin` ([`e3f255f`](https://gitlab.com/keatontaylor/alexapy/-/commit/e3f255f8b3ed9ae641da17744227ab5947fb847d))
+
+### Fix
+
+* Paginate RVH history and preserve last_called responses ([`8f75763`](https://gitlab.com/keatontaylor/alexapy/-/commit/8f757637a3be0e4f7c112bb4c44b48ccdc9aa4d6))
+* Catch a closed session state ([`29d4d51`](https://gitlab.com/keatontaylor/alexapy/-/commit/29d4d516d0d0cf9db1bb7a8ca6df4e47618301a7))
+
+## v1.31.0 (2026-09-16)
+
+### Feature
+
+* Add secureauth enrollment and primitives ([`6652911`](https://gitlab.com/keatontaylor/alexapy/-/commit/6652911eb0c31ba230eaf55c351393808473cdfe))
+
+### Fix
+
+* **alexalogin:** Stop double hex-encoding deviceid ([`d6991e6`](https://gitlab.com/keatontaylor/alexapy/-/commit/d6991e65178d15cf93e57286ae8f55d45fd6f634))
+
+## v1.30.1 (2026-09-13)
+
+### Fix
+
+* Relative Amazon login form actions ([`7353b00`](https://gitlab.com/keatontaylor/alexapy/-/commit/7353b00b905af900536e88068881954bd1fcae51))
+* Push directives split across HTTP2 chunks are dropped ([`97a6166`](https://gitlab.com/keatontaylor/alexapy/-/commit/97a616670eb0afaf876dfaa2c01c0d57b935eb53))
+* Save cookie file atomically ([`47487b1`](https://gitlab.com/keatontaylor/alexapy/-/commit/47487b1edccff11885af6f14a856a76879e74c89))
+
 ## v1.30.0 (2026-07-22)
 
 ### Feature
