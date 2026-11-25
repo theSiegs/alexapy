@@ -1,0 +1,442 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from alexapy.alexaapi import AlexaAPI
+from alexapy.const import (
+    GQL_FORGET_ENDPOINT,
+    GQL_SET_ENDPOINT_ENABLEMENT,
+    GQL_SET_ENDPOINT_FRIENDLY_NAME,
+)
+
+
+class FakeResponse:
+    def __init__(self, *, json_body):
+        self._json_body = json_body
+        self.status = 200
+        self.url = "https://alexa.amazon.com/api/phoenix/group"
+
+    async def json(self, content_type=None):
+        return self._json_body
+
+
+def make_login(*, email="user@example.com"):
+    return SimpleNamespace(email=email)
+
+
+def group(group_id, name, appliance_ids=None):
+    return {
+        "groupId": group_id,
+        "name": name,
+        "type": "SPACE",
+        "applianceIds": list(appliance_ids or []),
+        "defaults": [],
+        "childIds": [],
+        "implicitTargetingByType": {"audio": "OFF"},
+    }
+
+
+def groups_response(*groups):
+    return FakeResponse(json_body={"applianceGroups": list(groups)})
+
+
+def mock_requests(monkeypatch, *responses):
+    req = AsyncMock(side_effect=list(responses))
+    monkeypatch.setattr(AlexaAPI, "_static_request", req)
+    return req
+
+
+@pytest.mark.asyncio
+async def test_get_appliance_groups_returns_documents(monkeypatch):
+    login = make_login()
+    kitchen = group("G1", "Kitchen", ["A1"])
+    req = mock_requests(monkeypatch, groups_response(kitchen))
+
+    assert await AlexaAPI.get_appliance_groups(login) == [kitchen]
+    req.assert_awaited_once_with("get", login, "/api/phoenix/group")
+
+
+@pytest.mark.asyncio
+async def test_get_appliance_groups_without_group_list(monkeypatch):
+    mock_requests(monkeypatch, FakeResponse(json_body={"other": []}))
+
+    assert await AlexaAPI.get_appliance_groups(make_login()) is None
+
+
+@pytest.mark.asyncio
+async def test_create_appliance_group_returns_the_new_group(monkeypatch):
+    login = make_login()
+    old_same_name = group("G1", "Office")
+    new = group("G2", "Office", ["A1", "A2"])
+    req = mock_requests(
+        monkeypatch,
+        groups_response(old_same_name),
+        FakeResponse(json_body={}),
+        groups_response(old_same_name, new),
+    )
+
+    created = await AlexaAPI.create_appliance_group(login, "Office", ["A1", "A2", "A1"])
+
+    assert created == new
+    assert req.await_count == 3
+    assert req.await_args_list[1].args == ("post", login, "/api/phoenix/group")
+    assert req.await_args_list[1].kwargs == {
+        "data": {
+            "name": "Office",
+            "type": "SPACE",
+            "applianceIds": ["A1", "A2"],
+            "defaults": [],
+            "childIds": [],
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_appliance_group_without_members(monkeypatch):
+    new = group("G2", "Office")
+    req = mock_requests(
+        monkeypatch,
+        groups_response(),
+        FakeResponse(json_body={}),
+        groups_response(new),
+    )
+
+    assert await AlexaAPI.create_appliance_group(make_login(), "Office") == new
+    assert req.await_args_list[1].kwargs["data"]["applianceIds"] == []
+
+
+@pytest.mark.asyncio
+async def test_create_appliance_group_empty_name_sends_nothing(monkeypatch):
+    req = mock_requests(monkeypatch)
+
+    assert await AlexaAPI.create_appliance_group(make_login(), "") is None
+    req.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_appliance_group_unreadable_groups_sends_nothing(monkeypatch):
+    req = mock_requests(monkeypatch, None)
+
+    assert await AlexaAPI.create_appliance_group(make_login(), "Office") is None
+    assert req.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_create_appliance_group_rejected(monkeypatch):
+    req = mock_requests(monkeypatch, groups_response(), None)
+
+    assert await AlexaAPI.create_appliance_group(make_login(), "Office") is None
+    assert req.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_create_appliance_group_not_found_afterwards(monkeypatch):
+    mock_requests(
+        monkeypatch,
+        groups_response(),
+        FakeResponse(json_body={}),
+        groups_response(group("G9", "Other")),
+    )
+
+    assert await AlexaAPI.create_appliance_group(make_login(), "Office") is None
+
+
+@pytest.mark.asyncio
+async def test_set_appliance_group_members_sends_whole_document(monkeypatch):
+    login = make_login()
+    kitchen = group("G1", "Kitchen", ["OLD"])
+    members = ["A1", "A2", "A1"]
+    req = mock_requests(
+        monkeypatch, groups_response(kitchen), FakeResponse(json_body={})
+    )
+
+    assert await AlexaAPI.set_appliance_group_members(login, "G1", members)
+
+    assert members == ["A1", "A2", "A1"]
+    assert kitchen["applianceIds"] == ["OLD"]
+    req.assert_awaited_with(
+        "put",
+        login,
+        "/api/phoenix/group/G1",
+        data={**kitchen, "applianceIds": ["A1", "A2"]},
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_appliance_group_members_quotes_group_id(monkeypatch):
+    req = mock_requests(
+        monkeypatch,
+        groups_response(group("a/b c", "Kitchen")),
+        FakeResponse(json_body={}),
+    )
+
+    assert await AlexaAPI.set_appliance_group_members(make_login(), "a/b c", [])
+    assert req.await_args.args[2] == "/api/phoenix/group/a%2Fb%20c"
+
+
+@pytest.mark.asyncio
+async def test_set_appliance_group_members_unknown_group(monkeypatch):
+    req = mock_requests(monkeypatch, groups_response(group("G1", "Kitchen")))
+
+    assert not await AlexaAPI.set_appliance_group_members(make_login(), "G2", ["A1"])
+    assert req.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_set_appliance_group_members_unreadable_groups(monkeypatch):
+    req = mock_requests(monkeypatch, None)
+
+    assert not await AlexaAPI.set_appliance_group_members(make_login(), "G1", ["A1"])
+    assert req.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_set_appliance_group_members_empty_id(monkeypatch):
+    req = mock_requests(monkeypatch)
+
+    assert not await AlexaAPI.set_appliance_group_members(make_login(), "", ["A1"])
+    req.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_set_appliance_group_members_rejected(monkeypatch):
+    mock_requests(monkeypatch, groups_response(group("G1", "Kitchen")), None)
+
+    assert not await AlexaAPI.set_appliance_group_members(make_login(), "G1", ["A1"])
+
+
+@pytest.mark.asyncio
+async def test_rename_appliance_group_keeps_members(monkeypatch):
+    login = make_login()
+    kitchen = group("G1", "Kitchen", ["A1"])
+    req = mock_requests(
+        monkeypatch, groups_response(kitchen), FakeResponse(json_body={})
+    )
+
+    assert await AlexaAPI.rename_appliance_group(login, "G1", "Kitchen 2")
+    req.assert_awaited_with(
+        "put",
+        login,
+        "/api/phoenix/group/G1",
+        data={**kitchen, "name": "Kitchen 2"},
+    )
+
+
+@pytest.mark.parametrize(("group_id", "name"), [("", "Kitchen"), ("G1", "")])
+@pytest.mark.asyncio
+async def test_rename_appliance_group_needs_id_and_name(monkeypatch, group_id, name):
+    req = mock_requests(monkeypatch)
+
+    assert not await AlexaAPI.rename_appliance_group(make_login(), group_id, name)
+    req.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_appliance_group(monkeypatch):
+    login = make_login()
+    req = mock_requests(monkeypatch, FakeResponse(json_body={}))
+
+    assert await AlexaAPI.delete_appliance_group(login, "a/b")
+    req.assert_awaited_once_with("delete", login, "/api/phoenix/group/a%2Fb")
+
+
+@pytest.mark.asyncio
+async def test_delete_appliance_group_rejected(monkeypatch):
+    mock_requests(monkeypatch, None)
+
+    assert not await AlexaAPI.delete_appliance_group(make_login(), "G1")
+
+
+@pytest.mark.asyncio
+async def test_delete_appliance_group_empty_id(monkeypatch):
+    req = mock_requests(monkeypatch)
+
+    assert not await AlexaAPI.delete_appliance_group(make_login(), "")
+    req.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("response", "expected"), [(object(), True), (None, False)])
+@pytest.mark.asyncio
+async def test_discover_appliances(monkeypatch, response, expected):
+    login = make_login()
+    req = mock_requests(monkeypatch, response)
+
+    assert await AlexaAPI.discover_appliances(login) is expected
+    req.assert_awaited_once_with("post", login, "/api/phoenix/discovery")
+
+
+def gql_result(field, value):
+    return FakeResponse(json_body={"data": {field: value}})
+
+
+@pytest.mark.asyncio
+async def test_set_endpoint_friendly_name(monkeypatch):
+    login = make_login()
+    req = mock_requests(
+        monkeypatch,
+        gql_result(
+            "setEndpointFriendlyName",
+            {"endpoint": {"id": "amzn1.alexa.endpoint.1", "friendlyName": "Lamp 2"}},
+        ),
+    )
+
+    assert await AlexaAPI.set_endpoint_friendly_name(
+        login, "amzn1.alexa.endpoint.1", "Lamp 2"
+    )
+    req.assert_awaited_once_with(
+        "post",
+        login,
+        "/nexus/v1/graphql",
+        data={
+            "query": GQL_SET_ENDPOINT_FRIENDLY_NAME,
+            "variables": {
+                "input": {
+                    "endpointId": "amzn1.alexa.endpoint.1",
+                    "friendlyName": "Lamp 2",
+                }
+            },
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_endpoint_friendly_name_graphql_error(monkeypatch):
+    # Amazon answers a rejected name with HTTP 200 and an errors list.
+    mock_requests(
+        monkeypatch,
+        FakeResponse(
+            json_body={
+                "data": {"setEndpointFriendlyName": None},
+                "errors": [
+                    {
+                        "message": "Invalid Input. Invalid input from DACS",
+                        "extensions": {"errorCode": "BAD_REQUEST"},
+                    }
+                ],
+            }
+        ),
+    )
+
+    assert not await AlexaAPI.set_endpoint_friendly_name(
+        make_login(), "amzn1.alexa.endpoint.1", "lamp_2"
+    )
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        FakeResponse(json_body=["not", "a", "dict"]),
+        FakeResponse(json_body={"data": None}),
+        gql_result("setEndpointFriendlyName", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_set_endpoint_friendly_name_without_result(monkeypatch, response):
+    mock_requests(monkeypatch, response)
+
+    assert not await AlexaAPI.set_endpoint_friendly_name(
+        make_login(), "amzn1.alexa.endpoint.1", "Lamp 2"
+    )
+
+
+@pytest.mark.parametrize(("endpoint_id", "name"), [("", "Lamp"), ("E1", "")])
+@pytest.mark.asyncio
+async def test_set_endpoint_friendly_name_needs_id_and_name(
+    monkeypatch, endpoint_id, name
+):
+    req = mock_requests(monkeypatch)
+
+    assert not await AlexaAPI.set_endpoint_friendly_name(
+        make_login(), endpoint_id, name
+    )
+    req.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("enabled", "enablement"), [(True, "ENABLED"), (False, "DISABLED_BY_CUSTOMER")]
+)
+@pytest.mark.asyncio
+async def test_set_endpoint_enabled(monkeypatch, enabled, enablement):
+    login = make_login()
+    req = mock_requests(
+        monkeypatch,
+        gql_result(
+            "setEndpointEnablement",
+            {"endpoint": {"id": "E1", "enablement": enablement}, "error": None},
+        ),
+    )
+
+    assert await AlexaAPI.set_endpoint_enabled(login, "E1", enabled)
+    req.assert_awaited_once_with(
+        "post",
+        login,
+        "/nexus/v1/graphql",
+        data={
+            "query": GQL_SET_ENDPOINT_ENABLEMENT,
+            "variables": {"input": {"endpointId": "E1", "enablement": enablement}},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        gql_result(
+            "setEndpointEnablement",
+            {"endpoint": None, "error": {"__typename": "ValidationError"}},
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_set_endpoint_enabled_failed(monkeypatch, response):
+    mock_requests(monkeypatch, response)
+
+    assert not await AlexaAPI.set_endpoint_enabled(make_login(), "E1", False)
+
+
+@pytest.mark.asyncio
+async def test_set_endpoint_enabled_empty_id(monkeypatch):
+    req = mock_requests(monkeypatch)
+
+    assert not await AlexaAPI.set_endpoint_enabled(make_login(), "", True)
+    req.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_forget_endpoint(monkeypatch):
+    login = make_login()
+    req = mock_requests(monkeypatch, gql_result("forgetEndpoint", {"endpointId": "E1"}))
+
+    assert await AlexaAPI.forget_endpoint(login, "E1")
+    req.assert_awaited_once_with(
+        "post",
+        login,
+        "/nexus/v1/graphql",
+        data={
+            "query": GQL_FORGET_ENDPOINT,
+            "variables": {"input": {"endpointId": "E1"}},
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_forget_endpoint_rejected(monkeypatch):
+    mock_requests(
+        monkeypatch,
+        FakeResponse(
+            json_body={"data": {"forgetEndpoint": None}, "errors": [{"message": "no"}]}
+        ),
+    )
+
+    assert not await AlexaAPI.forget_endpoint(make_login(), "E1")
+
+
+@pytest.mark.asyncio
+async def test_forget_endpoint_empty_id(monkeypatch):
+    req = mock_requests(monkeypatch)
+
+    assert not await AlexaAPI.forget_endpoint(make_login(), "")
+    req.assert_not_awaited()
