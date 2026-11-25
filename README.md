@@ -87,3 +87,11 @@ Device changes take the endpoint `id` of `get_devices_gql(login)`
 - `forget_endpoint(login, endpoint_id)` deletes a device from the account.
 
 The write methods return `True` when Amazon accepted the change.
+
+## Echo devices and skills
+
+- `rename_device(login, serial, device_type, device_account_id, name)` renames an
+  Alexa device such as an Echo. The arguments are the `serialNumber`,
+  `deviceType` and `deviceAccountId` of `get_devices(login)`.
+- `get_skills(login)` returns the skills enabled for the account, each with
+  `title`, `asin`, `productMetadata.skillId` and `productDetails.skillTypes`.

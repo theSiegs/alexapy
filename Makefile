@@ -40,6 +40,7 @@ test:
 		tests/test_alarm_sound_settings.py \
 		tests/test_alarms.py \
 		tests/test_equalizer.py \
+		tests/test_echo_name_and_skills.py \
 		tests/test_child_profiles.py \
 		tests/test_request_profiles.py \
 		tests/test_get_notifications_refactor.py \
