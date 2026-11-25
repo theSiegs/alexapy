@@ -14,6 +14,9 @@ LOGIN_APP_VERSION = "2.2.556530.0"
 CALL_VERSION = LOGIN_APP_VERSION  # Compatibility alias
 APP_NAME = "Alexa Media Player"
 
+# The skills store answers the app's JSON pages only with this media type.
+SKILLS_STORE_ACCEPT = "application/vnd+amazon.uitoolkit+json;ns=1;fl=0"
+
 # Cookie persistence format used by alexapy.
 #
 # This is intentionally owned by alexapy rather than relying on aiohttp

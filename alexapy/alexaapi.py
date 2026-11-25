@@ -35,6 +35,7 @@ from .const import (
     GQL_SMARTHOME_QUERY,
     GQL_SMARTHOME_QUERY_LEGACY,
     LOGIN_APP_VERSION,
+    SKILLS_STORE_ACCEPT,
 )
 from .errors import (
     AlexapyConnectionError,
@@ -1508,6 +1509,82 @@ class AlexaAPI:
         )
         AlexaAPI.devices[login.email] = []
         return AlexaAPI.devices[login.email]
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def rename_device(
+        login: AlexaLogin,
+        serial: str,
+        device_type: str,
+        device_account_id: str,
+        name: str,
+    ) -> bool:
+        """Rename an Alexa device such as an Echo.
+
+        Args:
+            login (AlexaLogin): Successfully logged in AlexaLogin
+            serial (str): ``serialNumber`` from ``get_devices``
+            device_type (str): ``deviceType`` from ``get_devices``
+            device_account_id (str): ``deviceAccountId`` from ``get_devices``
+            name (str): New name
+
+        Returns:
+            True if Amazon accepted the new name.
+
+        """
+        if not serial or not name:
+            return False
+        response = await AlexaAPI._static_request(
+            "put",
+            login,
+            f"/api/devices-v2/device/{urllib.parse.quote(serial, safe='')}",
+            data={
+                "accountName": name,
+                "serialNumber": serial,
+                "deviceAccountId": device_account_id,
+                "deviceType": device_type,
+            },
+        )
+        return response is not None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_skills(login: AlexaLogin) -> list[dict[str, Any]] | None:
+        """Get the skills enabled for the account.
+
+        Args:
+            login (AlexaLogin): Successfully logged in AlexaLogin
+
+        Returns:
+            The skill records of the skills store, or None if the page has no
+            skill list. Each record has ``title``, ``asin``,
+            ``productMetadata.skillId`` and ``productDetails.skillTypes``.
+
+        """
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/app/secure/your-skills-page",
+            additional_headers={"Accept": SKILLS_STORE_ACCEPT},
+            query={"deviceType": "app"},
+            sub_domain="skills-store",
+        )
+        blocks, valid = await get_json_value(response, None, list)
+        if not valid:
+            return None
+        for block in blocks:
+            contents = block.get("contents") if isinstance(block, dict) else None
+            if not isinstance(contents, list) or block.get("block") != "data":
+                continue
+            for content in contents:
+                if (
+                    isinstance(content, dict)
+                    and content.get("id") == "skillsPageData"
+                    and isinstance(content.get("contents"), dict)
+                    and isinstance(content["contents"].get("products"), list)
+                ):
+                    return content["contents"]["products"]
+        return None
 
     @staticmethod
     @_catch_all_exceptions
