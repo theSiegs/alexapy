@@ -40,6 +40,7 @@ test:
 		tests/test_alarm_sound_settings.py \
 		tests/test_alarms.py \
 		tests/test_equalizer.py \
+		tests/test_echo_name_and_skills.py \
 		tests/test_child_profiles.py \
 		tests/test_request_profiles.py \
 		tests/test_get_notifications_refactor.py \
@@ -54,6 +55,7 @@ test:
 		tests/test_secureauth_flowstate.py \
 		tests/test_secureauth_register.py \
 		tests/test_secureauth_store.py \
-		tests/test_secureauth_tokens.py
+		tests/test_secureauth_tokens.py \
+		tests/test_smart_home.py
 typing:
 	poetry run mypy --ignore-missing-imports alexapy
