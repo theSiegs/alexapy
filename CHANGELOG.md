@@ -2,6 +2,13 @@
 
 <!--next-version-placeholder-->
 
+## v1.38.0 (2026-11-25)
+
+### Feature
+
+* Add device rename and skill list ([`1b08a79`](https://gitlab.com/keatontaylor/alexapy/-/commit/1b08a79aebb258ded30e46ae8cf5ac4edd56a916))
+* Add smart-home group and device management ([`d4d7781`](https://gitlab.com/keatontaylor/alexapy/-/commit/d4d7781bf590e46abe51e563b211b9082d8deb00))
+
 ## v1.37.1 (2026-11-22)
 
 ### Fix
