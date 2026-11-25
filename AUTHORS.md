@@ -18,3 +18,4 @@
 - Anthony [GitHub](https://github.com/Herbertmt978)
 - Daniel Brunt [GitLab](https://gitlab.com/b366)
 - Simon Roff [GitHub](https://github.com/BookCatKid) [GitLab](https://gitlab.com/BookCatKid)
+- Sebastian Kornehl [GitLab](https://gitlab.com/skornehl) [GitHub](https://github.com/skornehl)

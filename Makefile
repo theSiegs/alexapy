@@ -54,6 +54,7 @@ test:
 		tests/test_secureauth_flowstate.py \
 		tests/test_secureauth_register.py \
 		tests/test_secureauth_store.py \
-		tests/test_secureauth_tokens.py
+		tests/test_secureauth_tokens.py \
+		tests/test_smart_home.py
 typing:
 	poetry run mypy --ignore-missing-imports alexapy

@@ -110,6 +110,7 @@ query CustomerSmartHome {
       endpointsQueryParams: { paginationParams: { disablePagination: true } }
     ) {
         items {
+            id
             model {
                 type
                 value {
@@ -165,6 +166,41 @@ query CustomerSmartHome {
                 driverIdentity
             }
         }
+    }
+}
+"""
+
+# Smart-home endpoint mutations. They take the endpoint ``id`` of
+# GQL_SMARTHOME_QUERY (amzn1.alexa.endpoint...), not the legacy applianceId.
+GQL_SET_ENDPOINT_FRIENDLY_NAME = """
+mutation SetEndpointFriendlyName($input: SetEndpointFriendlyNameInput!) {
+    setEndpointFriendlyName(input: $input) {
+        endpoint {
+            id
+            friendlyName
+        }
+    }
+}
+"""
+
+GQL_SET_ENDPOINT_ENABLEMENT = """
+mutation SetEndpointEnablement($input: SetEndpointEnablementInput!) {
+    setEndpointEnablement(input: $input) {
+        endpoint {
+            id
+            enablement
+        }
+        error {
+            __typename
+        }
+    }
+}
+"""
+
+GQL_FORGET_ENDPOINT = """
+mutation ForgetEndpoint($input: ForgetEndpointInput!) {
+    forgetEndpoint(forgetEndpointInput: $input) {
+        endpointId
     }
 }
 """
