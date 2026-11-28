@@ -129,6 +129,7 @@ query CustomerSmartHome {
     ) {
         items {
             id
+            friendlyName
             model {
                 type
                 value {

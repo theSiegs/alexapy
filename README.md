@@ -45,9 +45,12 @@ Additional scaffolding from [simplisafe-python](https://github.com/bachya/simpli
 ## Smart-home device metadata
 
 `await AlexaAPI.get_devices_gql(login)` returns the full smart-home endpoint
-records. Each record can include `model` (`type` and `value.text`/`value.locale`),
-`dmsIdentifier` (`deviceType` and `dsn`), and `legacyAppliance`, including its
-`additionalApplianceDetails` JSON value.
+records. Each record can include `id`, `friendlyName`, `model` (`type` and
+`value.text`/`value.locale`), `dmsIdentifier` (`deviceType` and `dsn`), and
+`legacyAppliance`, including its `additionalApplianceDetails` JSON value.
+
+`friendlyName` is the name the Alexa app shows. `legacyAppliance.friendlyName` can
+differ from it, for example after the device was renamed in the app.
 
 Match the DMS device type and serial number to the REST device list's `deviceType`
 and `serialNumber`. Model metadata may be null or sealed; only use `PLAIN` values
