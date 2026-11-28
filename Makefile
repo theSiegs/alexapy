@@ -39,6 +39,7 @@ test:
 		tests/test_device_settings.py \
 		tests/test_alarm_sound_settings.py \
 		tests/test_alarms.py \
+		tests/test_alexa_lists.py \
 		tests/test_equalizer.py \
 		tests/test_echo_name_and_skills.py \
 		tests/test_child_profiles.py \
