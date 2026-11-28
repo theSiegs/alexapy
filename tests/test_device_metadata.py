@@ -58,6 +58,38 @@ async def test_endpoint_metadata_and_legacy_compatibility(model):
 
 
 @pytest.mark.asyncio
+async def test_endpoint_friendly_name():
+    """Return the name the Alexa app shows next to the legacy name."""
+    endpoints = [
+        {
+            "id": "amzn1.alexa.endpoint.test-lock",
+            "friendlyName": "Front door",
+            "legacyAppliance": {
+                "applianceId": "test-lock",
+                "friendlyName": "Door lock",
+            },
+        }
+    ]
+    response = Mock()
+    response.status = 200
+    response.json = AsyncMock(
+        return_value={"data": {"endpoints": {"items": endpoints}}}
+    )
+    login = Mock()
+    login.email = "test@example.com"
+
+    with patch.object(
+        AlexaAPI, "_static_request", new=AsyncMock(return_value=response)
+    ) as request:
+        result = await AlexaAPI.get_devices_gql(login)
+        query = " ".join(request.await_args.kwargs["data"]["query"].split())
+
+    assert "items { id friendlyName model {" in query
+    assert result[0]["friendlyName"] == "Front door"
+    assert result[0]["legacyAppliance"]["friendlyName"] == "Door lock"
+
+
+@pytest.mark.asyncio
 async def test_populated_additional_details():
     """Preserve device-specific additional JSON without assuming its structure."""
     legacy = {

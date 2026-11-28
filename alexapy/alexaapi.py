@@ -2665,16 +2665,19 @@ class AlexaAPI:
         login (AlexaLogin): Successfully logged in AlexaLogin
 
         Returns:
-            Endpoint dictionaries containing id, model, dmsIdentifier and
-            legacyAppliance, or None when the response has no endpoint list. The
-            id is the endpoint ID that the smart-home mutations such as
-            set_endpoint_friendly_name take. Model and identifier
+            Endpoint dictionaries containing id, friendlyName, model,
+            dmsIdentifier and legacyAppliance, or None when the response has no
+            endpoint list. The id is the endpoint ID that the smart-home mutations
+            such as set_endpoint_friendly_name take. friendlyName is the name the
+            Alexa app shows; legacyAppliance.friendlyName can differ from it, for
+            example after the device was renamed in the app. Model and identifier
             metadata may be null. Only PLAIN model values are readable descriptions;
             a model description does not necessarily include a hardware generation.
             Match dmsIdentifier.deviceType and dsn to the REST deviceType and
             serialNumber rather than matching by a customer-assigned device name.
             If Amazon rejects the expanded query, the original legacy-only query is
-            used instead and the id, model and dmsIdentifier keys are absent.
+            used instead and the id, friendlyName, model and dmsIdentifier keys
+            are absent.
 
         """
         email = login.email
