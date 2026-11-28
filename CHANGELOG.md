@@ -2,6 +2,13 @@
 
 <!--next-version-placeholder-->
 
+## v1.39.0 (2026-11-28)
+
+### Feature
+
+* Return the endpoint name from get_devices_gql ([`a5493d2`](https://gitlab.com/keatontaylor/alexapy/-/commit/a5493d2e0f556445f3161fddba190ce88ea3dac0))
+* Add Alexa shopping and to-do list support ([`2612d18`](https://gitlab.com/keatontaylor/alexapy/-/commit/2612d18ade4befb89666839ad4b99a22a77c123a))
+
 ## v1.38.0 (2026-11-25)
 
 ### Feature
