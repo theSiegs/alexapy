@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from alexapy.alexaapi import AlexaAPI
-from alexapy.const import LOGIN_WEBVIEW_USER_AGENT
+from alexapy.const import LIST_ITEMS_REQUEST_FAILED, LOGIN_WEBVIEW_USER_AGENT
 from alexapy.errors import (
     AlexapyConnectionError,
     AlexapyLoginCloseRequested,
@@ -718,3 +718,97 @@ async def test_no_default_page_budget(login, monkeypatch):
     result = await AlexaAPI.get_list_items(login, LIST["listId"])
     assert result == [item for page in pages for item in page["itemInfoList"]]
     assert fetch.await_count == 1002
+
+
+def _created(names):
+    """Return the envelope of one successful bulk request."""
+    return {
+        "itemInfoList": [
+            {"itemId": f"id-{name}", "itemName": name, "version": 1} for name in names
+        ],
+        "failures": [],
+    }
+
+
+def _sent(login):
+    """Return the item names of every bulk request, in order."""
+    return [
+        [item["itemName"] for item in call.kwargs["json"]["items"]]
+        for call in login.session.post.call_args_list
+    ]
+
+
+@pytest.mark.asyncio
+async def test_bulk_creation_is_split_into_requests_of_ten(login):
+    names = [f"item {index}" for index in range(25)]
+    chunks = [names[0:10], names[10:20], names[20:25]]
+    first = {**_created(chunks[0]), "requestId": "first"}
+    second = _created(chunks[1])
+    second["failures"] = [{"itemName": "item 12", "errorType": "example"}]
+    login.session.post.side_effect = [
+        Response(first),
+        Response(second),
+        Response(_created(chunks[2])),
+    ]
+
+    result = await AlexaAPI.create_list_items(login, LIST["listId"], names)
+
+    assert _sent(login) == chunks
+    assert [record["itemName"] for record in result["itemInfoList"]] == names
+    assert result["failures"] == [{"itemName": "item 12", "errorType": "example"}]
+    assert result["requestId"] == "first"
+
+
+@pytest.mark.asyncio
+async def test_ten_names_take_one_request(login):
+    names = [f"item {index}" for index in range(10)]
+    envelope = _created(names)
+    login.session.post.return_value = Response(envelope)
+
+    assert await AlexaAPI.create_list_items(login, LIST["listId"], names) == envelope
+    assert _sent(login) == [names]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rejected", [Response({}), Response({"x": 1}, 500)])
+async def test_a_rejected_later_request_reports_the_unsent_names(login, rejected):
+    names = [f"item {index}" for index in range(25)]
+    login.session.post.side_effect = [Response(_created(names[:10])), rejected]
+
+    result = await AlexaAPI.create_list_items(login, LIST["listId"], names)
+
+    # The third request is not sent after the second was rejected.
+    assert _sent(login) == [names[:10], names[10:20]]
+    assert [record["itemName"] for record in result["itemInfoList"]] == names[:10]
+    assert result["failures"] == [
+        {"itemName": name, "errorType": LIST_ITEMS_REQUEST_FAILED}
+        for name in names[10:]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_first_request_returns_none(login):
+    names = [f"item {index}" for index in range(25)]
+    login.session.post.return_value = Response({})
+
+    assert await AlexaAPI.create_list_items(login, LIST["listId"], names) is None
+    assert _sent(login) == [names[:10]]
+
+
+@pytest.mark.asyncio
+async def test_an_error_in_a_later_request_is_raised(login):
+    names = [f"item {index}" for index in range(15)]
+    login.session.post.side_effect = [Response(_created(names[:10])), TimeoutError()]
+
+    with pytest.raises(AlexapyConnectionError):
+        await AlexaAPI.create_list_items(login, LIST["listId"], names)
+    assert len(login.session.post.call_args_list) == 2
+
+
+@pytest.mark.asyncio
+async def test_every_name_is_validated_before_the_first_request(login):
+    names = [f"item {index}" for index in range(15)] + [" "]
+
+    with pytest.raises(ValueError):
+        await AlexaAPI.create_list_items(login, LIST["listId"], names)
+    login.session.post.assert_not_awaited()
