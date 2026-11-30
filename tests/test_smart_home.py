@@ -9,6 +9,7 @@ from alexapy.const import (
     GQL_FORGET_ENDPOINT,
     GQL_SET_ENDPOINT_ENABLEMENT,
     GQL_SET_ENDPOINT_FRIENDLY_NAME,
+    GQL_SMARTHOME_QUERY,
 )
 
 
@@ -394,6 +395,44 @@ async def test_discover_appliances(monkeypatch, response, expected):
 
 def gql_result(field, value):
     return FakeResponse(json_body={"data": {field: value}})
+
+
+@pytest.mark.asyncio
+async def test_graphql_request_uses_existing_static_transport(monkeypatch):
+    """All GraphQL operations use the established Alexa website API transport."""
+    account = make_login()
+    req = mock_requests(monkeypatch, gql_result("homes", {"items": []}))
+    result = await AlexaAPI._graphql_request(account, GQL_SMARTHOME_QUERY)
+    assert result is not None
+    req.assert_awaited_once_with(
+        "post",
+        account,
+        "/nexus/v1/graphql",
+        data={"query": GQL_SMARTHOME_QUERY},
+    )
+
+
+@pytest.mark.asyncio
+async def test_graphql_request_retains_mutation_variables(monkeypatch):
+    """Mutations preserve their existing GraphQL wire format."""
+    account = make_login()
+    req = mock_requests(
+        monkeypatch, gql_result("setEndpointEnablement", {"success": True})
+    )
+    variables = {"input": {"id": "E1", "enabled": True}}
+    result = await AlexaAPI._graphql_request(
+        account, GQL_SET_ENDPOINT_ENABLEMENT, variables=variables
+    )
+    assert result is not None
+    req.assert_awaited_once_with(
+        "post",
+        account,
+        "/nexus/v1/graphql",
+        data={
+            "query": GQL_SET_ENDPOINT_ENABLEMENT,
+            "variables": variables,
+        },
+    )
 
 
 @pytest.mark.asyncio

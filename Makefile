@@ -68,6 +68,7 @@ test:
 		tests/test_secureauth_store.py \
 		tests/test_secureauth_tokens.py \
 		tests/test_smart_home.py \
+		tests/test_multiroom_groups.py \
 		tests/test_smart_home_state.py \
 		tests/test_graphql_light_control.py
 typing:
