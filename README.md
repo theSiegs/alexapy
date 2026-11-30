@@ -71,12 +71,18 @@ Smart-home groups are the rooms of the Alexa app. Their members are the
 - `get_appliance_groups(login)` returns the group documents (`groupId`, `name`,
   `applianceIds`, ...).
 - `create_appliance_group(login, name, appliance_ids=None)` creates a group and
-  returns its document, including the new `groupId`.
+  returns its document, including the new `groupId`. Amazon does not return the
+  new group, so it is found by its name among the groups that were not there
+  before. If more than one new group has the name, for example because the same
+  name was created in the Alexa app at the same moment, it returns `None`.
 - `set_appliance_group_members(login, group_id, appliance_ids)` replaces the
   members. `rename_appliance_group(login, group_id, name)` renames the group and
   keeps its members. Both read the group first and send the rest of its document
   back unchanged.
 - `delete_appliance_group(login, group_id)` deletes the group, not its devices.
+- The group changes of one account (create, rename, members, delete) run one
+  after the other, so overlapping calls cannot undo each other or return
+  another call's group.
 - `discover_appliances(login)` asks Alexa to search for new devices, like the
   device search of the Alexa app. Echo devices with a Zigbee hub search as well,
   so it can add devices that were not in the account before, without a group.
