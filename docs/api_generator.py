@@ -72,6 +72,7 @@ METHOD_GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
             "get_entity_state",
             "set_light_state",
             "get_entity_state_gql",
+            "set_light_state_gql",
         ),
     ),
     "notifications": (

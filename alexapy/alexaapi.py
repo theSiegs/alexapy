@@ -52,8 +52,10 @@ from .helpers import _catch_all_exceptions, get_json_value, hide_email, hide_ser
 from .request import RequestProfile, send_request
 from .smart_home_state import (
     ENDPOINT_FEATURES_QUERY,
+    SET_ENDPOINT_FEATURES_MUTATION,
     endpoint_entity_ids,
     feature_states,
+    mutation_acknowledged,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -2765,6 +2767,100 @@ class AlexaAPI:
             json.dumps(data),
         )
         return response_json
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_light_state_gql(
+        login: AlexaLogin,
+        entity_id: str,
+        power_on: bool = True,
+        *,
+        endpoints: list[dict[str, Any]],
+        brightness: int | None = None,
+        color: tuple[float, float, float] | None = None,
+        color_temperature: int | None = None,
+    ) -> bool:
+        """Write light or plug state using this login's endpoint discovery rows.
+
+        Color is hue in degrees, saturation and brightness in [0, 1].
+        Return True only if Amazon acknowledges every operation. False can
+        include partial application. Call get_entity_state_gql to reconcile.
+        """
+        mapping = endpoint_entity_ids(endpoints, {entity_id})
+        if len(mapping) != 1 or (
+            brightness is not None and not 0 <= brightness <= 100
+        ):
+            return False
+        if color is not None and (
+            color_temperature is not None
+            or len(color) != 3
+            or not 0 <= color[0] <= 360
+            or not all(0 <= value <= 1 for value in color[1:])
+        ):
+            return False
+        if color_temperature is not None and color_temperature <= 0:
+            return False
+
+        endpoint_id = next(iter(mapping))
+        requests = [
+            {
+                "endpointId": endpoint_id,
+                "featureName": "power",
+                "featureOperationName": "turnOn" if power_on else "turnOff",
+            }
+        ]
+        for feature, operation, key, value in (
+            ("brightness", "setBrightness", "brightness", brightness),
+            (
+                "color",
+                "setColor",
+                "color",
+                dict(zip(("hue", "saturation", "brightness"), color, strict=True))
+                if color is not None
+                else None,
+            ),
+            (
+                "colorTemperature",
+                "setColorTemperature",
+                "colorTemperatureInKelvin",
+                color_temperature,
+            ),
+        ):
+            if value is not None:
+                requests.append(
+                    {
+                        "endpointId": endpoint_id,
+                        "featureName": feature,
+                        "featureOperationName": operation,
+                        "payload": {key: value},
+                    }
+                )
+
+        try:
+            async with asyncio.timeout(_ENDPOINT_STATE_TIMEOUT):
+                response = await AlexaAPI._static_request(
+                    "post",
+                    login,
+                    "/nexus/v1/graphql",
+                    data={
+                        "operationName": "setEndpointFeatures",
+                        "query": SET_ENDPOINT_FEATURES_MUTATION,
+                        "variables": {
+                            "setEndpointFeaturesInput": {
+                                "featureControlRequests": requests,
+                            }
+                        },
+                    },
+                )
+                if response is None or isinstance(response, tuple) or not (
+                    200 <= response.status < 300
+                ):
+                    return False
+                body, valid = await get_json_value(response, None, dict)
+        except TimeoutError:
+            return False
+
+        return valid and mutation_acknowledged(body, requests)
 
     @staticmethod
     @_catch_all_exceptions

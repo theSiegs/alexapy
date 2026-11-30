@@ -25,6 +25,11 @@ query getEndpointFeatures($endpointIds: [String]!) {
           ... on Power { powerStateValue timeOfSample timeOfLastChange }
           ... on Brightness { brightnessStateValue timeOfSample timeOfLastChange }
           ... on ToggleState { toggleStateValue timeOfSample timeOfLastChange }
+          ... on ColorTemperature {
+            colorTemperatureInKelvinStateValue
+            timeOfSample
+            timeOfLastChange
+          }
           ... on Color {
             colorStateValue { hue saturation brightness }
             timeOfSample
@@ -37,6 +42,17 @@ query getEndpointFeatures($endpointIds: [String]!) {
 }
 """
 
+SET_ENDPOINT_FEATURES_MUTATION = """
+mutation setEndpointFeatures($setEndpointFeaturesInput: SetEndpointFeaturesInput!) {
+  setEndpointFeatures(setEndpointFeaturesInput: $setEndpointFeaturesInput) {
+    featureControlResponses {
+      endpointId featureName instance featureOperationName code
+    }
+    errors { code message }
+  }
+}
+"""
+
 # GraphQL property type -> (Alexa interface, property name, GraphQL value field).
 _PROPERTIES = {
     "TemperatureSensor": ("TemperatureSensor", "temperature", "value"),
@@ -45,6 +61,11 @@ _PROPERTIES = {
     "Brightness": ("BrightnessController", "brightness", "brightnessStateValue"),
     "ToggleState": ("ToggleController", "toggleState", "toggleStateValue"),
     "Color": ("ColorController", "color", "colorStateValue"),
+    "ColorTemperature": (
+        "ColorTemperatureController",
+        "colorTemperatureInKelvin",
+        "colorTemperatureInKelvinStateValue",
+    ),
 }
 _DETECTION_INTERFACES = {
     "contactSensor": "ContactSensor",
@@ -129,3 +150,29 @@ def _property_state(
         if prop.get(key) is not None:
             state[key] = prop[key]
     return state
+
+
+def mutation_acknowledged(
+    body: dict[str, Any], requests: list[dict[str, Any]]
+) -> bool:
+    """Require exactly one matching success for each singleton operation."""
+    if body.get("errors") not in (None, []):
+        return False
+    data = body.get("data")
+    result = data.get("setEndpointFeatures") if isinstance(data, dict) else None
+    if not isinstance(result, dict) or result.get("errors") not in (None, []):
+        return False
+    responses = result.get("featureControlResponses")
+    if not isinstance(responses, list) or len(responses) != len(requests):
+        return False
+    keys = ("endpointId", "featureName", "featureOperationName")
+    return all(
+        sum(
+            isinstance(reply, dict)
+            and reply.get("code") == "SUCCESS"
+            and reply.get("instance") in (None, "")
+            and all(reply.get(key) == request[key] for key in keys)
+            for reply in responses
+        ) == 1
+        for request in requests
+    )
