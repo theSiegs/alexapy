@@ -32,8 +32,13 @@ from .const import (
     ALEXA_API_BASE,
     ALEXA_ENDPOINT_GROUP_ACI_PREFIX,
     DEFAULT_LOCALE,
+    GQL_CREATE_DEVICE_GROUP,
+    GQL_DELETE_DEVICE_GROUP,
+    GQL_DEVICE_GROUPS,
     GQL_FORGET_ENDPOINT,
     GQL_MULTIROOM_SPACES,
+    GQL_RENAME_DEVICE_GROUP,
+    GQL_REPLACE_DEVICE_GROUP_MEMBERS,
     GQL_SET_ENDPOINT_ENABLEMENT,
     GQL_SET_ENDPOINT_FRIENDLY_NAME,
     GQL_SMARTHOME_QUERY,
@@ -3198,6 +3203,187 @@ class AlexaAPI:
 
         _LOGGER.debug("%s: get_devices_gql raw response: %s", email, network_detail)
         return details or None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_device_groups_gql(login: AlexaLogin) -> list[dict[str, Any]] | None:
+        """Return the smart-home groups using the official GraphQL API.
+
+        Group ``id`` and ``memberDevices.items[].id`` are GraphQL identifiers,
+        not Phoenix ``groupId`` or ``applianceId`` values. The returned list is
+        not a drop-in replacement for ``get_appliance_groups``.
+
+        Member lists are requested without pagination information, so it is not
+        verified that ``memberDevices`` is complete for a large group. Check it
+        before writing it back with ``set_device_group_members_gql``, which
+        removes every device that is not in the new list.
+        """
+        response = await AlexaAPI._static_request(
+            "post", login, "/nexus/v1/graphql", data={"query": GQL_DEVICE_GROUPS}
+        )
+        body, valid = await get_json_value(response, None, dict)
+        if not valid or body.get("errors"):
+            return None
+        data = body.get("data")
+        result = data.get("listDeviceGroups") if isinstance(data, dict) else None
+        if not isinstance(result, dict) or result.get("completeResult") is not True:
+            return None
+        pagination = result.get("paginationInfo")
+        if not isinstance(pagination, dict) or pagination.get("nextToken"):
+            return None
+        groups = result.get("deviceGroups")
+        if not isinstance(groups, list) or not all(
+            isinstance(group, dict) and isinstance(group.get("id"), str)
+            for group in groups
+        ):
+            return None
+        total_count = pagination.get("totalCount")
+        return (
+            groups if type(total_count) is int and total_count == len(groups) else None
+        )
+
+    @staticmethod
+    def _are_endpoint_ids(value: object) -> bool:
+        """Return True for a list that holds only smart-home endpoint IDs.
+
+        Other iterables are refused: checking a generator would consume it, and
+        an empty string would pass, both replacing the members with nothing.
+        """
+        return isinstance(value, list) and all(
+            isinstance(item, str) and item.startswith("amzn1.alexa.endpoint.")
+            for item in value
+        )
+
+    @staticmethod
+    async def _device_group_mutation(
+        login: AlexaLogin, query: str, variables: dict[str, Any], field: str
+    ) -> dict[str, Any] | None:
+        """Send a GraphQL group mutation once; never retry an ambiguous write."""
+        await login._refresh_session_if_expired()
+        if login.close_requested or (
+            login.status and not login.status.get("login_successful")
+        ):
+            return None
+        session = login.session
+        if session is None or session.closed:
+            return None
+        response = await send_request(
+            session,
+            "post",
+            URL(f"https://alexa.{login.url}/nexus/v1/graphql"),
+            login,
+            RequestProfile.WEB_API,
+            data={"query": query, "variables": variables},
+            allow_redirects=False,
+        )
+        checked = await AlexaAPI._process_response(response, login)
+        if checked is None or checked.status != 200:
+            return None
+        body, valid = await get_json_value(checked, None, dict)
+        if not valid or body.get("errors"):
+            _LOGGER.debug("%s: GraphQL group %s failed", hide_email(login.email), field)
+            return None
+        data = body.get("data")
+        result = data.get(field) if isinstance(data, dict) else None
+        return result if isinstance(result, dict) else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def create_device_group_gql(
+        login: AlexaLogin,
+        name: str,
+        endpoint_ids: list[str] | None = None,
+        *,
+        home_ids: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        """Create a smart-home group; return the native GraphQL group document.
+
+        Members must be ``id`` values from ``get_devices_gql``, not Phoenix
+        appliance IDs. Pass ``home_ids`` to select homes in multi-premises
+        accounts. Omit ``endpoint_ids`` to send the app's name-only payload.
+        """
+        if not name.strip() or (
+            endpoint_ids is not None and not AlexaAPI._are_endpoint_ids(endpoint_ids)
+        ):
+            return None
+        variables: dict[str, Any] = {"friendlyName": name}
+        if endpoint_ids is not None:
+            variables["memberDeviceIds"] = list(dict.fromkeys(endpoint_ids))
+        if home_ids is not None:
+            variables["homeIds"] = list(dict.fromkeys(home_ids))
+        result = await AlexaAPI._device_group_mutation(
+            login, GQL_CREATE_DEVICE_GROUP, variables, "createDeviceGroup"
+        )
+        group = result.get("deviceGroup") if isinstance(result, dict) else None
+        return (
+            group
+            if isinstance(group, dict)
+            and isinstance(group.get("id"), str)
+            and group["id"].startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX)
+            else None
+        )
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def rename_device_group_gql(
+        login: AlexaLogin, group_id: str, name: str
+    ) -> bool:
+        """Rename a GraphQL smart-home group without changing its membership."""
+        if not group_id.startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX) or not name.strip():
+            return False
+        result = await AlexaAPI._device_group_mutation(
+            login,
+            GQL_RENAME_DEVICE_GROUP,
+            {"deviceGroupId": group_id, "friendlyName": name},
+            "updateDeviceGroup",
+        )
+        group = result.get("deviceGroup") if isinstance(result, dict) else None
+        if not isinstance(group, dict) or group.get("id") != group_id:
+            return False
+        friendly_name = group.get("friendlyName")
+        value = friendly_name.get("value") if isinstance(friendly_name, dict) else None
+        return isinstance(value, dict) and value.get("text") == name
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_device_group_members_gql(
+        login: AlexaLogin, group_id: str, endpoint_ids: list[str]
+    ) -> bool:
+        """Replace group members; return True if GraphQL accepts the update.
+
+        ``endpoint_ids`` must be a list of endpoint IDs; an empty list removes
+        every member. Any other value returns False without a request.
+
+        The mutation response may contain a paginated member list, so it is
+        not used to verify the entire resulting membership.
+        """
+        if not group_id.startswith(
+            ALEXA_ENDPOINT_GROUP_ACI_PREFIX
+        ) or not AlexaAPI._are_endpoint_ids(endpoint_ids):
+            return False
+        members = list(dict.fromkeys(endpoint_ids))
+        result = await AlexaAPI._device_group_mutation(
+            login,
+            GQL_REPLACE_DEVICE_GROUP_MEMBERS,
+            {"deviceGroupId": group_id, "memberDeviceIds": members},
+            "updateDeviceGroup",
+        )
+        group = result.get("deviceGroup") if isinstance(result, dict) else None
+        return isinstance(group, dict) and group.get("id") == group_id
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def delete_device_group_gql(login: AlexaLogin, group_id: str) -> bool:
+        """Delete a GraphQL smart-home group, leaving its devices intact."""
+        if not group_id.startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX):
+            return False
+        result = await AlexaAPI._device_group_mutation(
+            login,
+            GQL_DELETE_DEVICE_GROUP,
+            {"deviceGroupId": group_id},
+            "deleteDeviceGroup",
+        )
+        return isinstance(result, dict) and result.get("deviceGroupId") == group_id
 
     @staticmethod
     @_catch_all_exceptions
