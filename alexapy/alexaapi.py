@@ -10,13 +10,14 @@ https://gitlab.com/keatontaylor/alexapy
 
 import asyncio
 import contextlib
+import datetime
 import json
 import logging
 import math
 import random
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from json.decoder import JSONDecodeError
 from types import NoneType
@@ -29,15 +30,28 @@ from yarl import URL
 from .alexalogin import AlexaLogin
 from .const import (
     ALEXA_API_BASE,
+    ALEXA_ENDPOINT_GROUP_ACI_PREFIX,
     DEFAULT_LOCALE,
+    GQL_CREATE_DEVICE_GROUP,
+    GQL_DELETE_DEVICE_GROUP,
+    GQL_DEVICE_GROUPS,
     GQL_FORGET_ENDPOINT,
+    GQL_MULTIROOM_SPACES,
+    GQL_RENAME_DEVICE_GROUP,
+    GQL_REPLACE_DEVICE_GROUP_MEMBERS,
     GQL_SET_ENDPOINT_ENABLEMENT,
     GQL_SET_ENDPOINT_FRIENDLY_NAME,
     GQL_SMARTHOME_QUERY,
     GQL_SMARTHOME_QUERY_LEGACY,
+    LIST_ITEMS_PER_REQUEST,
+    LIST_ITEMS_REQUEST_FAILED,
     LIST_MARKETPLACE_IDS,
     LOCALE_KEY,
     LOGIN_APP_VERSION,
+    MULTIROOM_DEVICE_CLUSTER_TYPE,
+    MULTIROOM_GROUP_DRAFT_ID,
+    MULTIROOM_GROUP_MAX_MEMBERS,
+    MULTIROOM_MUSIC_GROUP_TYPE,
     SKILLS_STORE_ACCEPT,
 )
 from .errors import (
@@ -48,8 +62,17 @@ from .errors import (
 )
 from .helpers import _catch_all_exceptions, get_json_value, hide_email, hide_serial
 from .request import RequestProfile, send_request
+from .smart_home_state import (
+    ENDPOINT_FEATURES_QUERY,
+    SET_ENDPOINT_FEATURES_MUTATION,
+    endpoint_entity_ids,
+    feature_states,
+    mutation_acknowledged,
+)
 
 _LOGGER = logging.getLogger(__name__)
+_ENDPOINT_STATE_BATCH_SIZE = 20
+_ENDPOINT_STATE_TIMEOUT = 8.0
 
 
 @dataclass(frozen=True)
@@ -96,6 +119,15 @@ def _min_expo_wait(min_wait: float):
     return f
 
 
+@dataclass(frozen=True, repr=False)
+class _CalendarEventKey:
+    """Identify one calendar event; the default repr shows none of the values."""
+
+    event_id: str
+    calendar_id: str
+    account_id: str
+
+
 class AlexaAPI:
     """Class for accessing a specific Alexa device using rest API.
 
@@ -110,6 +142,9 @@ class AlexaAPI:
     _gql_legacy_accounts: ClassVar[set[str]] = set()
     _sequence_queue: ClassVar[dict[Any, list[dict[Any, Any]]]] = {}
     _sequence_lock: ClassVar[dict[Any, asyncio.Lock]] = {}
+    # Group changes read the groups and write back, so the changes of one
+    # account must not overlap, see _appliance_group_lock().
+    _appliance_group_locks: ClassVar[dict[str, asyncio.Lock]] = {}
 
     def __init__(self, device, login: AlexaLogin):
         """Initialize Alexa device."""
@@ -418,12 +453,16 @@ class AlexaAPI:
         query: dict[str, str | int] | None = None,
         sub_domain: str = "alexa",
         with_status: bool = False,
+        use_discovered_api_base: bool = False,
     ) -> tuple[int, ClientResponse] | ClientResponse | None:
         await login._refresh_session_if_expired()
         session = login.session
-        url: URL = URL("https://" + sub_domain + "." + login.url + uri).update_query(
-            query
+        base_url = (
+            await AlexaAPI._get_alexa_api_base(login)
+            if use_discovered_api_base
+            else "https://" + sub_domain + "." + login.url
         )
+        url: URL = URL(base_url + uri).update_query(query)
         # _LOGGER.debug("%s: %s: Trying static %s: %s : with uri: %s data %s query %s",
         #                hide_email(login.email)
         #                method,
@@ -456,7 +495,7 @@ class AlexaAPI:
             raise AlexapyLoginError("Session is closed")
         profile = (
             RequestProfile.WEB_API
-            if sub_domain == "alexa"
+            if sub_domain == "alexa" or use_discovered_api_base
             else RequestProfile.AUXILIARY_API
         )
         response = await send_request(
@@ -478,7 +517,8 @@ class AlexaAPI:
             response.content_type,
         )
 
-        if response.status == 401 and await login.test_loggedin():
+        session_verified = response.status == 401 and await login.test_loggedin()
+        if session_verified:
             additional_headers = await AlexaAPI._refresh_csrf_overrides(
                 login, url, additional_headers
             )
@@ -559,9 +599,19 @@ class AlexaAPI:
                         query=query,
                         sub_domain=sub_domain,
                         with_status=with_status,
+                        use_discovered_api_base=use_discovered_api_base,
                     )
                 finally:
                     login._rate_retry_inflight = False
+
+        if use_discovered_api_base and session_verified and response.status == 401:
+            # The login was just verified, so only this API host rejects the
+            # request. Report a failure without marking the whole login failed.
+            _LOGGER.debug(
+                "%s: Discovered API host rejected a verified login",
+                hide_email(login.email),
+            )
+            return None
 
         if with_status:
             if response.status == 401:
@@ -679,38 +729,39 @@ class AlexaAPI:
         API and is the basis of play_music, send_announcement, and send_tts.
 
         Args:
-        sequence (string): The Alexa sequence.  Supported list below.
-        customer_id (string): CustomerId to use for authorization. When none
-                             specified this defaults to the logged in user. Used
-                             with households where others may have their own
-                             music.
-        queue_delay (float, optional): The number of seconds to wait
-                                    for commands to queue together.
-                                    Defaults to 1.5.
-                                    Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
-        **kwargs : Each named variable must match a recognized Amazon variable
-                   within the operationPayload. Please see examples in
-                   play_music, send_announcement, and send_tts.
-                   Variables with value None are removed from the operationPayload.
-                   Variables prefixed with "root_" will be added to the root node instead.
+            sequence (string): The Alexa sequence.  Supported list below.
+            customer_id (string): CustomerId to use for authorization. When none
+                                 specified this defaults to the logged in user. Used
+                                 with households where others may have their own
+                                 music.
+            queue_delay (float, optional): The number of seconds to wait
+                                        for commands to queue together.
+                                        Defaults to 1.5.
+                                        Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
+            **kwargs : Each named variable must match a recognized Amazon variable
+                       within the operationPayload. Please see examples in
+                       play_music, send_announcement, and send_tts.
+                       Variables with value None are removed from the operationPayload.
+                       Variables prefixed with ``root_`` will be added to the root node instead.
 
-        Supported sequences:
-        Alexa.Weather.Play
-        Alexa.Traffic.Play
-        Alexa.FlashBriefing.Play
-        Alexa.GoodMorning.Play
-        Alexa.GoodNight.Play
-        Alexa.SingASong.Play
-        Alexa.TellStory.Play
-        Alexa.FunFact.Play
-        Alexa.Joke.Play
-        Alexa.CleanUp.Play
-        Alexa.Music.PlaySearchPhrase
-        Alexa.Calendar.PlayTomorrow
-        Alexa.Calendar.PlayToday
-        Alexa.Calendar.PlayNext
-        https://github.com/custom-components/alexa_media_player/wiki#sequence-commands-versions--100
+        Supported sequences::
+
+            Alexa.Weather.Play
+            Alexa.Traffic.Play
+            Alexa.FlashBriefing.Play
+            Alexa.GoodMorning.Play
+            Alexa.GoodNight.Play
+            Alexa.SingASong.Play
+            Alexa.TellStory.Play
+            Alexa.FunFact.Play
+            Alexa.Joke.Play
+            Alexa.CleanUp.Play
+            Alexa.Music.PlaySearchPhrase
+            Alexa.Calendar.PlayTomorrow
+            Alexa.Calendar.PlayToday
+            Alexa.Calendar.PlayNext
+            https://github.com/custom-components/alexa_media_player/wiki#sequence-commands-versions--100
 
         """  # noqa: E501
         extra = extra or {}
@@ -1110,24 +1161,24 @@ class AlexaAPI:
         should be used instead.
 
         Args:
-        message (string): The message to speak. For canned messages, the message
-                            must start with `alexa.cannedtts.speak` as discovered
-                            in the routines.
-        customer_id (string): CustomerId to use for authorization. When none
-                             specified this defaults to the logged in user. Used
-                             with households where others may have their own
-                             music.
-        targets (list(string)): WARNING: This is currently non functional due
-                                to Alexa's API and is only included for future
-                                proofing.
-                                List of serialNumber or accountName to send the
-                                tts to. Only those in this AlexaAPI
-                                account will be searched. If None, announce
-                                will be self.
-        queue_delay (float, optional): The number of seconds to wait
-                                          for commands to queue together.
-                                          Defaults to 1.5.
-                                          Must be positive.
+            message (string): The message to speak. For canned messages, the message
+                                must start with `alexa.cannedtts.speak` as discovered
+                                in the routines.
+            customer_id (string): CustomerId to use for authorization. When none
+                                 specified this defaults to the logged in user. Used
+                                 with households where others may have their own
+                                 music.
+            targets (list(string)): WARNING: This is currently non functional due
+                                    to Alexa's API and is only included for future
+                                    proofing.
+                                    List of serialNumber or accountName to send the
+                                    tts to. Only those in this AlexaAPI
+                                    account will be searched. If None, announce
+                                    will be self.
+            queue_delay (float, optional): The number of seconds to wait
+                                              for commands to queue together.
+                                              Defaults to 1.5.
+                                              Must be positive.
 
         """
         if message.startswith("alexa.cannedtts.speak"):
@@ -1168,6 +1219,9 @@ class AlexaAPI:
         targets: list[str] | None = None,
         queue_delay: float = 1.5,
         extra: dict[Any, Any] | None = None,
+        *,
+        display_body: str | None = None,
+        all_devices: bool = False,
     ) -> None:
         """Send announcement to Alexa devices.
 
@@ -1175,29 +1229,39 @@ class AlexaAPI:
         It will beep prior to speaking.
 
         Args:
-        message (string): The message to speak or display.
-        method (string): speak, show, or all
-        title (string): title to display on Echo show
-        customer_id (string): CustomerId to use for authorization. When none
-                             specified this defaults to the logged in user. Used
-                             with households where others may have their own
-                             music.
-        targets (list(string)): List of serialNumber or accountName to send the
-                                announcement to. Only those in this AlexaAPI
-                                account will be searched. If None, announce
-                                will be self.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
+            message (string): The message to speak or display.
+            method (string): speak, show, or all
+            title (string): title to display on Echo show
+            customer_id (string): CustomerId to use for authorization. When none
+                                 specified this defaults to the logged in user. Used
+                                 with households where others may have their own
+                                 music.
+            targets (list(string)): List of serialNumber or accountName to send the
+                                    announcement to. Only those in this AlexaAPI
+                                    account will be searched. If None, announce
+                                    will be self.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
+            display_body (str, optional): Text to display instead of message.
+                                          None uses message; an empty string is
+                                          preserved. Ignored in speak-only mode.
+            all_devices (bool): Target all announcement-enabled devices in the
+                                account. Cannot be combined with explicit targets.
 
         """
+        if all_devices and targets is not None:
+            raise ValueError("all_devices cannot be combined with targets")
         extra = extra or {}
         display = (
             {"title": "", "body": ""}
             if method.lower() == "speak"
-            else {"title": title, "body": message}
+            else {
+                "title": title,
+                "body": message if display_body is None else display_body,
+            }
         )
         speak = (
             {"type": "text", "value": ""}
@@ -1213,12 +1277,17 @@ class AlexaAPI:
                 "speak": speak,
             }
         ]
-        target = {
+        target: dict[str, Any] = {
             "customerId": (
                 self._login.customer_id if customer_id is None else customer_id
             ),
-            "devices": self.process_targets(targets),
         }
+        device_overrides: dict[str, Any] = {}
+        if all_devices:
+            # The routine editor represents All Devices by omitting target.devices.
+            device_overrides = {"deviceType": None, "deviceSerialNumber": None}
+        else:
+            target["devices"] = self.process_targets(targets)
         await self.send_sequence(
             "AlexaAnnouncement",
             customer_id=self._login.customer_id if customer_id is None else customer_id,
@@ -1227,6 +1296,7 @@ class AlexaAPI:
             target=target,
             skillId="amzn1.ask.1p.routines.messaging",
             queue_delay=queue_delay,
+            **device_overrides,
         )
 
     @_catch_all_exceptions
@@ -1244,15 +1314,15 @@ class AlexaAPI:
         should be a static method.
 
         Args:
-        message (string): The message to push to the mobile device.
-        title (string): Title for push notification
-        customer_id (string): CustomerId to use for sending. When none
-                              specified this defaults to the logged in user.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
+            message (string): The message to push to the mobile device.
+            title (string): Title for push notification
+            customer_id (string): CustomerId to use for sending. When none
+                                  specified this defaults to the logged in user.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
 
         """
         extra = extra or {}
@@ -1283,15 +1353,15 @@ class AlexaAPI:
         notification to drop in on a specific device.
 
         Args:
-        message (string): The message to push to the mobile device.
-        title (string): Title for push notification
-        customer_id (string): CustomerId to use for sending. When none
-                              specified this defaults to the logged in user.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
+            message (string): The message to push to the mobile device.
+            title (string): Title for push notification
+            customer_id (string): CustomerId to use for sending. When none
+                                  specified this defaults to the logged in user.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
 
         """
         extra = extra or {}
@@ -1361,13 +1431,13 @@ class AlexaAPI:
         """Set volume.
 
         Args:
-        volume (float): The volume between 0 and 1.
-        customer_id (string): CustomerId to use for sending. When none
-                              specified this defaults to the logged in user.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
+            volume (float): The volume between 0 and 1.
+            customer_id (string): CustomerId to use for sending. When none
+                                  specified this defaults to the logged in user.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
 
         """
         await self.send_sequence(
@@ -1600,13 +1670,13 @@ class AlexaAPI:
         ``isChildDirectedDevice``.
 
         Args:
-        login (AlexaLogin): Successfully logged in AlexaLogin
-        serial (str): The device serial number
-        device_type (str): The device type
+            login (AlexaLogin): Successfully logged in AlexaLogin
+            serial (str): The device serial number
+            device_type (str): The device type
 
         Returns:
-        Optional[bool]: True if Amazon Kids is active, False if not,
-            None if the state could not be determined.
+            Optional[bool]: True if Amazon Kids is active, False if not,
+                None if the state could not be determined.
 
         """
         response = await AlexaAPI._static_request(
@@ -2466,13 +2536,12 @@ class AlexaAPI:
         """Set Guard state.
 
         Args:
-        entity_id (str): numeric ending of applianceId of RedRock Panel
-        state (str): AWAY, HOME
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        Returns json
+            entity_id (str): numeric ending of applianceId of RedRock Panel
+            state (str): AWAY, HOME
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
 
         """
         _LOGGER.debug(
@@ -2543,6 +2612,82 @@ class AlexaAPI:
             "%s: get_entity_state response: %s", hide_email(login.email), response_json
         )
         return response_json
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_entity_state_gql(
+        login: AlexaLogin,
+        entity_ids: list[str],
+        *,
+        endpoints: list[dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """Read normalized capability states using the account's discovery snapshot.
+
+        Pass endpoint rows from this login's get_devices_gql (including their
+        top-level IDs). Results are keyed by legacy entity ID. Unmapped entities
+        and unsupported properties are omitted. None means requests were made
+        but no batch succeeded. Usable data survives partial GraphQL errors.
+        This read does not perform discovery or call Phoenix.
+        """
+        requested = set(entity_ids)
+        by_endpoint = endpoint_entity_ids(endpoints, requested)
+        if not by_endpoint:
+            return {}
+
+        result: dict[str, list[dict[str, Any]]] = {}
+        received_batch = False
+        endpoint_ids = list(by_endpoint)
+        batch_size = _ENDPOINT_STATE_BATCH_SIZE
+        try:
+            # Keep retries inside the same budget as response reading and batching.
+            async with asyncio.timeout(_ENDPOINT_STATE_TIMEOUT):
+                for start in range(0, len(endpoint_ids), batch_size):
+                    batch = endpoint_ids[start : start + batch_size]
+                    response = await AlexaAPI._static_request(
+                        "post",
+                        login,
+                        "/nexus/v1/graphql",
+                        data={
+                            "operationName": "getEndpointFeatures",
+                            "query": ENDPOINT_FEATURES_QUERY,
+                            "variables": {"endpointIds": batch},
+                        },
+                    )
+                    if response is None or isinstance(response, tuple):
+                        break
+                    body, valid = await get_json_value(response, None, dict)
+                    if not valid:
+                        break
+                    data = body.get("data")
+                    listing = (
+                        data.get("listEndpoints") if isinstance(data, dict) else None
+                    )
+                    rows = (
+                        listing.get("endpoints") if isinstance(listing, dict) else None
+                    )
+                    errors = body.get("errors")
+                    if errors:
+                        _LOGGER.debug("getEndpointFeatures returned GraphQL errors")
+                    if not isinstance(rows, list):
+                        break
+                    received_batch = True
+                    for row in rows:
+                        if not isinstance(row, dict):
+                            continue
+                        endpoint_id = row.get("endpointId")
+                        if not isinstance(endpoint_id, str) or endpoint_id not in batch:
+                            continue
+                        states = feature_states(row.get("features"))
+                        if states:
+                            for entity_id in by_endpoint[endpoint_id]:
+                                result.setdefault(entity_id, []).extend(states)
+                    if isinstance(errors, list) and await AlexaAPI._is_gql_throttled(
+                        response
+                    ):
+                        break
+        except TimeoutError:
+            _LOGGER.debug("getEndpointFeatures exceeded its request budget")
+        return result if received_batch else None
 
     @staticmethod
     @_catch_all_exceptions
@@ -2660,6 +2805,314 @@ class AlexaAPI:
         return response_json
 
     @staticmethod
+    async def _graphql_request(
+        login: AlexaLogin,
+        query: str,
+        *,
+        variables: dict[str, Any] | None = None,
+    ) -> ClientResponse | None:
+        """Send GraphQL through the existing Alexa website API request path.
+
+        Queries and mutations share transport and payload construction. Callers
+        handle the GraphQL response's `data` and `errors` according to their
+        own validation and fallback rules.
+        """
+        payload: dict[str, Any] = {"query": query}
+        if variables is not None:
+            payload["variables"] = variables
+        return await AlexaAPI._static_request(
+            "post", login, "/nexus/v1/graphql", data=payload
+        )
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_calendar_events(
+        login: AlexaLogin, start: datetime.datetime, end: datetime.datetime
+    ) -> list[dict[str, Any]] | None:
+        """Fetch all calendar events for the signed-in account and date range."""
+        if (
+            not isinstance(start, datetime.datetime)
+            or not isinstance(end, datetime.datetime)
+            or start.utcoffset() is None
+            or end.utcoffset() is None
+            or end <= start
+        ):
+            raise ValueError(
+                "Calendar dates must be increasing, timezone-aware datetimes"
+            )
+
+        response = await AlexaAPI._static_request(
+            "post",
+            login,
+            "/api/profile/graphql",
+            data={
+                "query": (
+                    "query ElementsRemindersAlarmsTimers_listProfiles "
+                    "{ account { customerId } }"
+                ),
+                "operationName": "ElementsRemindersAlarmsTimers_listProfiles",
+            },
+            use_discovered_api_base=True,
+        )
+        person_id, valid = await get_json_value(
+            response, "data.account.customerId", str
+        )
+        if not valid or not person_id:
+            return None
+
+        query = {
+            "startDateTime": str(int(start.timestamp() * 1000)),
+            "endDateTime": str(int(end.timestamp() * 1000)),
+            "pageSize": "250",
+            "pagingBackward": "false",
+            "includeMetadata": "true",
+        }
+        events: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for _ in range(20):
+            response = await AlexaAPI._static_request(
+                "get",
+                login,
+                "/api/calendar/events/getEvents/"
+                + urllib.parse.quote(person_id, safe=""),
+                query=query,
+                use_discovered_api_base=True,
+            )
+            body, valid = await get_json_value(response, None, dict)
+            if not valid or not isinstance(body.get("events"), list):
+                return None
+            if any(not isinstance(event, dict) for event in body["events"]):
+                return None
+            events.extend(body["events"])
+            token = body.get("paginationToken")
+            if token is None or token == "":
+                return events
+            if not isinstance(token, str) or token in seen:
+                return None
+            seen.add(token)
+            query["paginationToken"] = token
+        return None
+
+    @staticmethod
+    async def get_calendar_event(
+        login: AlexaLogin, event: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Fetch details for an event returned by get_calendar_events."""
+        if not isinstance(event, dict) or any(
+            not isinstance(event.get(key), str) or not event[key]
+            for key in ("id", "calendarId", "calendarAccountId")
+        ):
+            raise ValueError(
+                "Calendar event must have id, calendarId and calendarAccountId"
+            )
+        # Pass only an opaque key on, so a logged error cannot hold event details.
+        key = _CalendarEventKey(
+            event["id"], event["calendarId"], event["calendarAccountId"]
+        )
+        return await AlexaAPI._get_calendar_event(login, key)
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def _get_calendar_event(
+        login: AlexaLogin, key: "_CalendarEventKey"
+    ) -> dict[str, Any] | None:
+        """Send the detail request for one calendar event."""
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/calendar/events/getEvent/"
+            + urllib.parse.quote(key.event_id, safe=""),
+            query={
+                "calendarId": key.calendar_id,
+                "generatedAccountId": key.account_id,
+                "includeMetadata": "true",
+            },
+            use_discovered_api_base=True,
+        )
+        result, valid = await get_json_value(response, "event", dict)
+        return result if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_calendar_accounts(login: AlexaLogin) -> dict[str, Any] | None:
+        """Return the current account's linked calendar providers and metadata."""
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/calendar/accounts",
+            query={
+                "customerId": login.customer_id,
+                "personalized": "true",
+                "thirdPartyRefreshRequired": "false",
+                "writePreferencesRequired": "true",
+            },
+            use_discovered_api_base=True,
+        )
+        body, valid = await get_json_value(response, None, dict)
+        return body if valid and isinstance(body.get("accountList"), list) else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_calendar_schedule(
+        login: AlexaLogin,
+        start: datetime.datetime | None = None,
+        end: datetime.datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Fetch the complete schedule and first-page account metadata.
+
+        Without a range, poll the next minute as the Alexa app does. A schedule
+        includes reminders as well as calendar events. Subsequent page metadata
+        is not merged because Amazon may return different per-page preferences.
+        """
+        if start is None and end is None:
+            start = datetime.datetime.now(datetime.UTC)
+            end = start + datetime.timedelta(minutes=1)
+        if (
+            not isinstance(start, datetime.datetime)
+            or not isinstance(end, datetime.datetime)
+            or start.utcoffset() is None
+            or end.utcoffset() is None
+            or end <= start
+        ):
+            raise ValueError(
+                "Calendar dates must be increasing, timezone-aware datetimes"
+            )
+
+        query = {
+            "startDateTime": start.astimezone(datetime.UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "endDateTime": end.astimezone(datetime.UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "maxTimeOffsetFromRealTimeData": "1800",
+            "pagingBackward": "false",
+            "pageSize": "250",
+            "includeAccountMetadata": "true",
+        }
+        first: dict[str, Any] | None = None
+        items: list[Any] = []
+        seen: set[str] = set()
+        for _ in range(20):
+            response = await AlexaAPI._static_request(
+                "get",
+                login,
+                "/api/calendar/events/getSchedule",
+                query=query,
+                use_discovered_api_base=True,
+            )
+            page, valid = await get_json_value(response, None, dict)
+            if not valid or not isinstance(page.get("scheduleItemList"), list):
+                return None
+            if first is None:
+                first = page.copy()
+            items.extend(page["scheduleItemList"])
+            token = page.get("paginationToken")
+            if token is None or token == "":
+                first["scheduleItemList"] = items
+                first["paginationToken"] = None
+                return first
+            if not isinstance(token, str) or token in seen:
+                return None
+            seen.add(token)
+            query["paginationToken"] = token
+        return None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_light_state_gql(
+        login: AlexaLogin,
+        entity_id: str,
+        power_on: bool = True,
+        *,
+        endpoints: list[dict[str, Any]],
+        brightness: int | None = None,
+        color: tuple[float, float, float] | None = None,
+        color_temperature: int | None = None,
+    ) -> bool:
+        """Write light or plug state using this login's endpoint discovery rows.
+
+        Color is hue in degrees, saturation and brightness in [0, 1].
+        Return True only if Amazon acknowledges every operation. False can
+        include partial application. Call get_entity_state_gql to reconcile.
+        """
+        mapping = endpoint_entity_ids(endpoints, {entity_id})
+        if len(mapping) != 1 or (
+            brightness is not None and not 0 <= brightness <= 100
+        ):
+            return False
+        if color is not None and (
+            color_temperature is not None
+            or len(color) != 3
+            or not 0 <= color[0] <= 360
+            or not all(0 <= value <= 1 for value in color[1:])
+        ):
+            return False
+        if color_temperature is not None and color_temperature <= 0:
+            return False
+
+        endpoint_id = next(iter(mapping))
+        requests = [
+            {
+                "endpointId": endpoint_id,
+                "featureName": "power",
+                "featureOperationName": "turnOn" if power_on else "turnOff",
+            }
+        ]
+        for feature, operation, key, value in (
+            ("brightness", "setBrightness", "brightness", brightness),
+            (
+                "color",
+                "setColor",
+                "color",
+                dict(zip(("hue", "saturation", "brightness"), color, strict=True))
+                if color is not None
+                else None,
+            ),
+            (
+                "colorTemperature",
+                "setColorTemperature",
+                "colorTemperatureInKelvin",
+                color_temperature,
+            ),
+        ):
+            if value is not None:
+                requests.append(
+                    {
+                        "endpointId": endpoint_id,
+                        "featureName": feature,
+                        "featureOperationName": operation,
+                        "payload": {key: value},
+                    }
+                )
+
+        try:
+            async with asyncio.timeout(_ENDPOINT_STATE_TIMEOUT):
+                response = await AlexaAPI._static_request(
+                    "post",
+                    login,
+                    "/nexus/v1/graphql",
+                    data={
+                        "operationName": "setEndpointFeatures",
+                        "query": SET_ENDPOINT_FEATURES_MUTATION,
+                        "variables": {
+                            "setEndpointFeaturesInput": {
+                                "featureControlRequests": requests,
+                            }
+                        },
+                    },
+                )
+                if response is None or isinstance(response, tuple) or not (
+                    200 <= response.status < 300
+                ):
+                    return False
+                body, valid = await get_json_value(response, None, dict)
+        except TimeoutError:
+            return False
+
+        return valid and mutation_acknowledged(body, requests)
+
+    @staticmethod
     @_catch_all_exceptions
     async def get_devices_gql(login: AlexaLogin) -> list[dict[str, Any]] | None:
         """Get devices of the Alexa network.
@@ -2685,13 +3138,8 @@ class AlexaAPI:
         """
         email = login.email
         expanded = email not in AlexaAPI._gql_legacy_accounts
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/nexus/v1/graphql",
-            data={
-                "query": GQL_SMARTHOME_QUERY if expanded else GQL_SMARTHOME_QUERY_LEGACY
-            },
+        response = await AlexaAPI._graphql_request(
+            login, GQL_SMARTHOME_QUERY if expanded else GQL_SMARTHOME_QUERY_LEGACY
         )
         result, *_ = await get_json_value(response, "data.endpoints.items", list)
         if result is not None or not expanded:
@@ -2704,12 +3152,7 @@ class AlexaAPI:
             "%s: Expanded smart-home query failed; retrying with the legacy query",
             hide_email(email),
         )
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/nexus/v1/graphql",
-            data={"query": GQL_SMARTHOME_QUERY_LEGACY},
-        )
+        response = await AlexaAPI._graphql_request(login, GQL_SMARTHOME_QUERY_LEGACY)
         result, *_ = await get_json_value(response, "data.endpoints.items", list)
         if result is not None:
             AlexaAPI._gql_legacy_accounts.add(email)
@@ -2763,6 +3206,187 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
+    async def get_device_groups_gql(login: AlexaLogin) -> list[dict[str, Any]] | None:
+        """Return the smart-home groups using the official GraphQL API.
+
+        Group ``id`` and ``memberDevices.items[].id`` are GraphQL identifiers,
+        not Phoenix ``groupId`` or ``applianceId`` values. The returned list is
+        not a drop-in replacement for ``get_appliance_groups``.
+
+        Member lists are requested without pagination information, so it is not
+        verified that ``memberDevices`` is complete for a large group. Check it
+        before writing it back with ``set_device_group_members_gql``, which
+        removes every device that is not in the new list.
+        """
+        response = await AlexaAPI._static_request(
+            "post", login, "/nexus/v1/graphql", data={"query": GQL_DEVICE_GROUPS}
+        )
+        body, valid = await get_json_value(response, None, dict)
+        if not valid or body.get("errors"):
+            return None
+        data = body.get("data")
+        result = data.get("listDeviceGroups") if isinstance(data, dict) else None
+        if not isinstance(result, dict) or result.get("completeResult") is not True:
+            return None
+        pagination = result.get("paginationInfo")
+        if not isinstance(pagination, dict) or pagination.get("nextToken"):
+            return None
+        groups = result.get("deviceGroups")
+        if not isinstance(groups, list) or not all(
+            isinstance(group, dict) and isinstance(group.get("id"), str)
+            for group in groups
+        ):
+            return None
+        total_count = pagination.get("totalCount")
+        return (
+            groups if type(total_count) is int and total_count == len(groups) else None
+        )
+
+    @staticmethod
+    def _are_endpoint_ids(value: object) -> bool:
+        """Return True for a list that holds only smart-home endpoint IDs.
+
+        Other iterables are refused: checking a generator would consume it, and
+        an empty string would pass, both replacing the members with nothing.
+        """
+        return isinstance(value, list) and all(
+            isinstance(item, str) and item.startswith("amzn1.alexa.endpoint.")
+            for item in value
+        )
+
+    @staticmethod
+    async def _device_group_mutation(
+        login: AlexaLogin, query: str, variables: dict[str, Any], field: str
+    ) -> dict[str, Any] | None:
+        """Send a GraphQL group mutation once; never retry an ambiguous write."""
+        await login._refresh_session_if_expired()
+        if login.close_requested or (
+            login.status and not login.status.get("login_successful")
+        ):
+            return None
+        session = login.session
+        if session is None or session.closed:
+            return None
+        response = await send_request(
+            session,
+            "post",
+            URL(f"https://alexa.{login.url}/nexus/v1/graphql"),
+            login,
+            RequestProfile.WEB_API,
+            data={"query": query, "variables": variables},
+            allow_redirects=False,
+        )
+        checked = await AlexaAPI._process_response(response, login)
+        if checked is None or checked.status != 200:
+            return None
+        body, valid = await get_json_value(checked, None, dict)
+        if not valid or body.get("errors"):
+            _LOGGER.debug("%s: GraphQL group %s failed", hide_email(login.email), field)
+            return None
+        data = body.get("data")
+        result = data.get(field) if isinstance(data, dict) else None
+        return result if isinstance(result, dict) else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def create_device_group_gql(
+        login: AlexaLogin,
+        name: str,
+        endpoint_ids: list[str] | None = None,
+        *,
+        home_ids: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        """Create a smart-home group; return the native GraphQL group document.
+
+        Members must be ``id`` values from ``get_devices_gql``, not Phoenix
+        appliance IDs. Pass ``home_ids`` to select homes in multi-premises
+        accounts. Omit ``endpoint_ids`` to send the app's name-only payload.
+        """
+        if not name.strip() or (
+            endpoint_ids is not None and not AlexaAPI._are_endpoint_ids(endpoint_ids)
+        ):
+            return None
+        variables: dict[str, Any] = {"friendlyName": name}
+        if endpoint_ids is not None:
+            variables["memberDeviceIds"] = list(dict.fromkeys(endpoint_ids))
+        if home_ids is not None:
+            variables["homeIds"] = list(dict.fromkeys(home_ids))
+        result = await AlexaAPI._device_group_mutation(
+            login, GQL_CREATE_DEVICE_GROUP, variables, "createDeviceGroup"
+        )
+        group = result.get("deviceGroup") if isinstance(result, dict) else None
+        return (
+            group
+            if isinstance(group, dict)
+            and isinstance(group.get("id"), str)
+            and group["id"].startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX)
+            else None
+        )
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def rename_device_group_gql(
+        login: AlexaLogin, group_id: str, name: str
+    ) -> bool:
+        """Rename a GraphQL smart-home group without changing its membership."""
+        if not group_id.startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX) or not name.strip():
+            return False
+        result = await AlexaAPI._device_group_mutation(
+            login,
+            GQL_RENAME_DEVICE_GROUP,
+            {"deviceGroupId": group_id, "friendlyName": name},
+            "updateDeviceGroup",
+        )
+        group = result.get("deviceGroup") if isinstance(result, dict) else None
+        if not isinstance(group, dict) or group.get("id") != group_id:
+            return False
+        friendly_name = group.get("friendlyName")
+        value = friendly_name.get("value") if isinstance(friendly_name, dict) else None
+        return isinstance(value, dict) and value.get("text") == name
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def set_device_group_members_gql(
+        login: AlexaLogin, group_id: str, endpoint_ids: list[str]
+    ) -> bool:
+        """Replace group members; return True if GraphQL accepts the update.
+
+        ``endpoint_ids`` must be a list of endpoint IDs; an empty list removes
+        every member. Any other value returns False without a request.
+
+        The mutation response may contain a paginated member list, so it is
+        not used to verify the entire resulting membership.
+        """
+        if not group_id.startswith(
+            ALEXA_ENDPOINT_GROUP_ACI_PREFIX
+        ) or not AlexaAPI._are_endpoint_ids(endpoint_ids):
+            return False
+        members = list(dict.fromkeys(endpoint_ids))
+        result = await AlexaAPI._device_group_mutation(
+            login,
+            GQL_REPLACE_DEVICE_GROUP_MEMBERS,
+            {"deviceGroupId": group_id, "memberDeviceIds": members},
+            "updateDeviceGroup",
+        )
+        group = result.get("deviceGroup") if isinstance(result, dict) else None
+        return isinstance(group, dict) and group.get("id") == group_id
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def delete_device_group_gql(login: AlexaLogin, group_id: str) -> bool:
+        """Delete a GraphQL smart-home group, leaving its devices intact."""
+        if not group_id.startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX):
+            return False
+        result = await AlexaAPI._device_group_mutation(
+            login,
+            GQL_DELETE_DEVICE_GROUP,
+            {"deviceGroupId": group_id},
+            "deleteDeviceGroup",
+        )
+        return isinstance(result, dict) and result.get("deviceGroupId") == group_id
+
+    @staticmethod
+    @_catch_all_exceptions
     async def get_appliance_groups(login: AlexaLogin) -> list[dict[str, Any]] | None:
         """Get the smart-home groups (rooms) of the account.
 
@@ -2786,6 +3410,18 @@ class AlexaAPI:
         return f"/api/phoenix/group/{urllib.parse.quote(group_id, safe='')}"
 
     @staticmethod
+    def _appliance_group_lock(login: AlexaLogin) -> asyncio.Lock:
+        """Return the lock that serializes the group changes of one account.
+
+        Creating a group reads the groups before and after the request, and
+        renaming a group or changing its members reads the group and writes
+        the whole document back. Overlapping changes of one account could
+        otherwise return the wrong new group or undo each other. The lock is
+        kept per account email, so it also holds across a new login object.
+        """
+        return AlexaAPI._appliance_group_locks.setdefault(login.email, asyncio.Lock())
+
+    @staticmethod
     @_catch_all_exceptions
     async def create_appliance_group(
         login: AlexaLogin, name: str, appliance_ids: list[str] | None = None
@@ -2794,7 +3430,11 @@ class AlexaAPI:
 
         Amazon answers without a body, so the groups are read before and after
         the request. The new group is the one with the given name that was not
-        there before.
+        there before. Group changes of one account through this class run one
+        after the other, so another change cannot slip in between. A group with
+        the same name that appears in the meantime from elsewhere, such as the
+        Alexa app, makes the result ambiguous; then None is returned rather
+        than a guess.
 
         Args:
             login (AlexaLogin): Successfully logged in AlexaLogin
@@ -2804,58 +3444,74 @@ class AlexaAPI:
 
         Returns:
             The document of the new group, or None if the name is empty, the
-            groups cannot be read, the request failed or the new group is not
-            in the list afterwards.
+            groups cannot be read, the request failed, the new group is not in
+            the list afterwards or more than one new group has the name.
 
         """
         if not name:
             return None
-        before = await AlexaAPI.get_appliance_groups(login)
-        if before is None:
+        async with AlexaAPI._appliance_group_lock(login):
+            before = await AlexaAPI.get_appliance_groups(login)
+            if before is None:
+                return None
+            known = {group.get("groupId") for group in before}
+            response = await AlexaAPI._static_request(
+                "post",
+                login,
+                "/api/phoenix/group",
+                data={
+                    "name": name,
+                    "type": "SPACE",
+                    "applianceIds": list(dict.fromkeys(appliance_ids or [])),
+                    "defaults": [],
+                    "childIds": [],
+                },
+            )
+            if response is None:
+                return None
+            after = await AlexaAPI.get_appliance_groups(login)
+        created = [
+            group
+            for group in after or []
+            if group.get("name") == name and group.get("groupId") not in known
+        ]
+        if len(created) > 1:
+            _LOGGER.warning(
+                "%s: %s new smart-home groups have the requested name; "
+                "not guessing which one was created",
+                hide_email(login.email),
+                len(created),
+            )
             return None
-        known = {group.get("groupId") for group in before}
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/api/phoenix/group",
-            data={
-                "name": name,
-                "type": "SPACE",
-                "applianceIds": list(dict.fromkeys(appliance_ids or [])),
-                "defaults": [],
-                "childIds": [],
-            },
-        )
-        if response is None:
-            return None
-        after = await AlexaAPI.get_appliance_groups(login)
-        return next(
-            (
-                group
-                for group in after or []
-                if group.get("name") == name and group.get("groupId") not in known
-            ),
-            None,
-        )
+        return created[0] if created else None
 
     @staticmethod
     async def _update_appliance_group(
         login: AlexaLogin, group_id: str, changes: dict[str, Any]
     ) -> bool:
-        """Write changed fields of a group and send the rest back unchanged."""
-        groups = await AlexaAPI.get_appliance_groups(login)
-        group = next((g for g in groups or [] if g.get("groupId") == group_id), None)
-        if group is None:
-            _LOGGER.debug(
-                "%s: Smart-home group %s not found", hide_email(login.email), group_id
+        """Write changed fields of a group and send the rest back unchanged.
+
+        The read and the write hold the group lock of the account, so another
+        change cannot write in between and be undone.
+        """
+        async with AlexaAPI._appliance_group_lock(login):
+            groups = await AlexaAPI.get_appliance_groups(login)
+            group = next(
+                (g for g in groups or [] if g.get("groupId") == group_id), None
             )
-            return False
-        response = await AlexaAPI._static_request(
-            "put",
-            login,
-            AlexaAPI._appliance_group_uri(group_id),
-            data={**group, **changes},
-        )
+            if group is None:
+                _LOGGER.debug(
+                    "%s: Smart-home group %s not found",
+                    hide_email(login.email),
+                    group_id,
+                )
+                return False
+            response = await AlexaAPI._static_request(
+                "put",
+                login,
+                AlexaAPI._appliance_group_uri(group_id),
+                data={**group, **changes},
+            )
         return response is not None
 
     @staticmethod
@@ -2921,10 +3577,327 @@ class AlexaAPI:
         """
         if not group_id:
             return False
-        response = await AlexaAPI._static_request(
-            "delete", login, AlexaAPI._appliance_group_uri(group_id)
-        )
+        async with AlexaAPI._appliance_group_lock(login):
+            response = await AlexaAPI._static_request(
+                "delete", login, AlexaAPI._appliance_group_uri(group_id)
+            )
         return response is not None
+
+    @staticmethod
+    async def _multiroom_group_request(
+        method: str,
+        login: AlexaLogin,
+        path: str,
+        *,
+        data: dict[str, Any] | None = None,
+        query: dict[str, str] | None = None,
+    ) -> ClientResponse | None:
+        """Use the Alexa app's WHAFES host, without following login redirects.
+
+        The ElementsWHA client uses its environment's endpoint.baseUri.
+        AlexaPy discovers the equivalent regional website API base from
+        /api/endpoints. A rejected mutation must never be blindly retried.
+        """
+        base = URL(await AlexaAPI._get_alexa_api_base(login))
+        allowed_hosts = {URL(url).host for url in ALEXA_API_BASE.values()}
+        if login.url in LIST_MARKETPLACE_IDS:
+            allowed_hosts.add(f"alexa.{login.url}")
+        if (
+            base.scheme != "https"
+            or base.host not in allowed_hosts
+            or base.port != 443
+            or base.user is not None
+            or base.password is not None
+            or base.path not in ("", "/")
+            or base.query_string
+            or base.fragment
+        ):
+            raise ValueError("Unexpected Alexa website API endpoint")
+        if login.close_requested:
+            raise AlexapyLoginCloseRequested()
+        if login.status and not login.status.get("login_successful"):
+            raise AlexapyLoginError("Login error detected; not contacting API")
+        await login._refresh_session_if_expired()
+        if login.session.closed:
+            raise AlexapyLoginError("Session is closed")
+
+        # Callers escape dynamic path segments before passing them here.
+        # Preserve that encoding instead of turning %2F into %252F.
+        url = base.with_path(path, encoded=True).update_query(query)
+        response = await send_request(
+            login.session,
+            method,
+            url,
+            login,
+            RequestProfile.AUXILIARY_API,
+            data=data,
+            allow_redirects=False,
+        )
+        # A failed read can be safely retried after reauthentication. Mutations
+        # must not be automatically repeated, even after a 401 response.
+        session_verified = response.status == 401 and await login.test_loggedin()
+        if session_verified and method.lower() in {"get", "head"}:
+            response = await send_request(
+                login.session,
+                method,
+                url,
+                login,
+                RequestProfile.AUXILIARY_API,
+                data=data,
+                allow_redirects=False,
+            )
+        if session_verified and response.status == 401:
+            # The login was just verified, so only this API host rejects the
+            # request. Report a failure without marking the whole login failed.
+            _LOGGER.debug(
+                "%s: Discovered API host rejected a verified login",
+                hide_email(login.email),
+            )
+            return None
+        if response.status >= 400:
+            return await AlexaAPI._process_response(response, login)
+        if not 200 <= response.status < 300:
+            return None
+        return await AlexaAPI._process_response(response, login)
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_multiroom_spaces(
+        login: AlexaLogin,
+    ) -> list[dict[str, Any]] | None:
+        """List selectable smart-home device groups and their WHA `spaceId`.
+
+        The official app's useDeviceGroup supplies a DeviceGroup, which
+        convertDeviceGroupToApplianceGroup maps to `entityId` using the last
+        dot-separated ID segment (Hermes 293344, 291555, 293397). The group
+        creator uses that entityId, not the ID of an Alexa home/premises.
+        """
+        response = await AlexaAPI._graphql_request(login, GQL_MULTIROOM_SPACES)
+        document, valid = await get_json_value(response, None, dict)
+        if not valid or document.get("errors"):
+            return None
+        result = document.get("data")
+        groups = result.get("listDeviceGroups") if isinstance(result, dict) else None
+        items = groups.get("deviceGroups") if isinstance(groups, dict) else None
+        if not isinstance(items, list) or groups.get("completeResult") is not True:
+            return None
+        pagination = groups.get("paginationInfo")
+        if not isinstance(pagination, dict) or pagination.get("nextToken"):
+            return None
+        spaces: list[dict[str, Any]] = []
+        for item in items:
+            if not (
+                isinstance(item, dict)
+                and isinstance(item.get("id"), str)
+                and item["id"].startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX)
+            ):
+                return None
+            group_id = item["id"]
+            # The app derives entityId from deviceGroup.id.split(".").pop().
+            space_id = group_id.rsplit(".", 1)[-1]
+            if not space_id or len(space_id) > 50:
+                return None
+            friendly_name = item.get("friendlyName")
+            value = (
+                friendly_name.get("value") if isinstance(friendly_name, dict) else None
+            )
+            name = value.get("text") if isinstance(value, dict) else None
+            spaces.append(
+                {
+                    **item,
+                    "name": name if isinstance(name, str) else "",
+                    "spaceId": space_id,
+                }
+            )
+        return spaces
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_multiroom_grouping_devices(
+        login: AlexaLogin, *, premise_id: str | None = None
+    ) -> dict[str, Any] | list[Any] | None:
+        """Discover the app's WHA-capable devices for multiroom grouping.
+
+        The official grouping screen calls GetDevices with clusterType
+        "cluster" and showTuple enabled. In multi-premises accounts the
+        device picker also passes the selected premises ID (Hermes 293273,
+        293274, 41040). Return the raw server document, including capability
+        and availability information, without guessing from hardware models.
+        """
+        if premise_id is not None and (
+            not isinstance(premise_id, str) or not premise_id
+        ):
+            return None
+        query = {"showTuple": "true", "clusterType": MULTIROOM_DEVICE_CLUSTER_TYPE}
+        if premise_id is not None:
+            query["premiseId"] = premise_id
+        response = await AlexaAPI._multiroom_group_request(
+            "get", login, "/api/wholeHomeAudio/v1/devices", query=query
+        )
+        value, valid = await get_json_value(response, None, (dict, list))
+        return value if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_multiroom_music_groups(
+        login: AlexaLogin,
+    ) -> list[dict[str, Any]] | None:
+        """List multiroom music groups, not smart-home appliance rooms.
+
+        The app's group-management screen calls WHAFES GetGroups without a
+        type filter and selects music groups from the returned group list.
+        Other clusters, such as stereo pairs, are excluded here.
+        Returns None when the response is unavailable or malformed.
+        """
+        response = await AlexaAPI._multiroom_group_request(
+            "get", login, "/api/wholeHomeAudio/v1/groups"
+        )
+        groups, valid = await get_json_value(response, "groups", list)
+        if not valid or not all(isinstance(group, dict) for group in groups):
+            return None
+        return [
+            group
+            for group in groups
+            if group.get("clusterType") == MULTIROOM_MUSIC_GROUP_TYPE
+        ]
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def create_multiroom_music_group(
+        login: AlexaLogin,
+        name: str,
+        members: list[dict[str, Any]],
+        *,
+        space_id: str,
+    ) -> dict[str, Any] | None:
+        """Create a music group associated with a selected smart-home device group.
+
+        Pass its `spaceId` from get_multiroom_spaces, not a Home.id or full
+        endpointGroup ACI. Hermes 293397 uses currentSpaceGroup.entityId for
+        this field; 114696/114697 define the V2 payload and member schema.
+        """
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(space_id, str)
+            or not space_id
+            or space_id.strip() != space_id
+            or "." in space_id
+            or len(space_id) > 50
+            or not 2 <= len(members) <= MULTIROOM_GROUP_MAX_MEMBERS
+        ):
+            return None
+        payload_members: list[dict[str, str]] = []
+        serials: set[str] = set()
+        for member in members:
+            if not isinstance(member, dict):
+                return None
+            serial = member.get("dsn") or member.get("serialNumber")
+            device_type = member.get("deviceType")
+            if (
+                not all(
+                    isinstance(value, str) and value for value in (serial, device_type)
+                )
+                or serial in serials
+            ):
+                return None
+            serials.add(serial)
+            payload_members.append(
+                {"dsn": serial, "deviceType": device_type, "speakerChannel": "ALL"}
+            )
+
+        # The app obtains spaceId from a selected DeviceGroup, never from a
+        # Home.id suffix. Confirm that selection before making a mutation.
+        spaces = await AlexaAPI.get_multiroom_spaces(login)
+        if spaces is not None and any(
+            space.get("spaceId") == space_id for space in spaces
+        ):
+            before = await AlexaAPI.get_multiroom_music_groups(login)
+        else:
+            before = None
+        if before is None or any(group.get("name") == name for group in before):
+            return None
+        existing_ids = {group.get("id") for group in before}
+        # The modern Fuji flow builds this exact CreateGroupV2 request.
+        # `groupId` is null for a new group, and each speaker uses channel ALL.
+        payload = {
+            "groupType": MULTIROOM_MUSIC_GROUP_TYPE,
+            "groupId": None,
+            "name": name,
+            "spaceId": space_id,
+            "device3PDASelected": False,
+            "members": payload_members,
+        }
+        response = await AlexaAPI._multiroom_group_request(
+            "post", login, "/api/wholeHomeAudio/v2/groups", data=payload
+        )
+        if response is not None:
+            # The app refreshes the group list instead of assuming the create
+            # response includes the new group or its assigned ID. A concurrent
+            # creation with the same name makes identification ambiguous.
+            after = await AlexaAPI.get_multiroom_music_groups(login)
+            if after is not None:
+                matches = [
+                    group
+                    for group in after
+                    if group.get("name") == name
+                    and group.get("id") not in existing_ids
+                    and group.get("id") not in (None, MULTIROOM_GROUP_DRAFT_ID)
+                ]
+                if len(matches) == 1:
+                    return matches[0]
+        return None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def delete_multiroom_music_group(login: AlexaLogin, group_id: str) -> bool:
+        """Delete an existing music group using the app's Lemur API.
+
+        Fetch the actual group first: the app sends its complete core fields,
+        not just the ID. Never delete stereo/home-theater groups through this
+        music-group convenience function.
+        """
+        if not group_id or group_id == MULTIROOM_GROUP_DRAFT_ID:
+            return False
+        before = await AlexaAPI.get_multiroom_music_groups(login)
+        if before is None:
+            return False
+        group = next(
+            (
+                item
+                for item in before
+                if item.get("id") == group_id
+                and item.get("clusterType") == MULTIROOM_MUSIC_GROUP_TYPE
+            ),
+            None,
+        )
+        if group is None or not all(
+            key in group for key in ("name", "members", "clusterType")
+        ):
+            return False
+        # In the official app, DeleteAudioGroup receives the group together
+        # with a requestContext. UI-specific ingress source and metricUUID are
+        # undefined unless provided by its caller; JSON omits those values.
+        payload = {
+            **{key: group[key] for key in ("id", "name", "members", "clusterType")},
+            "requestContext": {
+                "platform": "APP",
+                "category": None,
+                "ingressMetadata": {},
+            },
+        }
+        response = await AlexaAPI._multiroom_group_request(
+            "delete",
+            login,
+            f"/api/lemur/tail/{urllib.parse.quote(group_id, safe='')}",
+            data=payload,
+        )
+        if response is None:
+            return False
+        after = await AlexaAPI.get_multiroom_music_groups(login)
+        return after is not None and not any(
+            item.get("id") == group_id for item in after
+        )
 
     @staticmethod
     @_catch_all_exceptions
@@ -2958,12 +3931,7 @@ class AlexaAPI:
         Amazon reports rejected mutations with HTTP 200 and an ``errors`` list,
         so a response with errors counts as failed.
         """
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/nexus/v1/graphql",
-            data={"query": query, "variables": variables},
-        )
+        response = await AlexaAPI._graphql_request(login, query, variables=variables)
         body, valid = await get_json_value(response, None, dict)
         if not valid:
             return None
@@ -3607,10 +4575,50 @@ class AlexaAPI:
     async def create_list_items(
         login: AlexaLogin, list_id: str, names: list[str]
     ) -> dict[str, Any] | None:
-        """Create keyword items in bulk; preserve per-item failures in the response."""
+        """Create keyword items in bulk; preserve per-item failures in the response.
+
+        The service creates nothing when one request carries too many items, so
+        the names are sent in requests of at most ``LIST_ITEMS_PER_REQUEST``.
+        Up to that many names take one request and return its envelope as is.
+        For more, the envelopes are merged in order: ``itemInfoList`` and
+        ``failures`` hold the records of every request, and the other keys come
+        from the first one. When a later request is rejected, no further request
+        is sent, and its names and the remaining ones are reported in
+        ``failures`` as ``{"itemName": name, "errorType":
+        LIST_ITEMS_REQUEST_FAILED}``. Returns None when the first request is
+        rejected. If a later request raises, earlier ones may already have
+        created their items.
+        """
         if not isinstance(names, list) or not names:
             raise ValueError("At least one item name is required")
         names = [AlexaAPI._list_name(name) for name in names]
+        if len(names) <= LIST_ITEMS_PER_REQUEST:
+            return await AlexaAPI._create_list_items_request(login, list_id, names)
+
+        merged: dict[str, Any] | None = None
+        for start in range(0, len(names), LIST_ITEMS_PER_REQUEST):
+            result = await AlexaAPI._create_list_items_request(
+                login, list_id, names[start : start + LIST_ITEMS_PER_REQUEST]
+            )
+            if result is None:
+                if merged is None:
+                    return None
+                merged["failures"].extend(
+                    {"itemName": name, "errorType": LIST_ITEMS_REQUEST_FAILED}
+                    for name in names[start:]
+                )
+                break
+            if merged is None:
+                merged = {**result, "itemInfoList": [], "failures": []}
+            merged["itemInfoList"].extend(result.get("itemInfoList", []))
+            merged["failures"].extend(result.get("failures", []))
+        return merged
+
+    @staticmethod
+    async def _create_list_items_request(
+        login: AlexaLogin, list_id: str, names: list[str]
+    ) -> dict[str, Any] | None:
+        """Send one bulk request and validate its envelope."""
 
         def data(domain: str) -> dict[str, Any]:
             return {
@@ -3729,6 +4737,34 @@ class AlexaAPI:
         return response is not None and 200 <= response.status < 300
 
     @staticmethod
+    def _http2_push_resources(message: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        """Yield decoded metadata records from an HTTP/2 push directive."""
+        directive = message.get("directive") if isinstance(message, dict) else None
+        payload = directive.get("payload") if isinstance(directive, dict) else None
+        updates = payload.get("renderingUpdates") if isinstance(payload, dict) else None
+        if not isinstance(updates, list):
+            return
+        for update in updates:
+            if not isinstance(update, dict):
+                continue
+            metadata = update.get("resourceMetadata")
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except JSONDecodeError:
+                    continue
+            if isinstance(metadata, dict):
+                yield metadata
+
+    @staticmethod
+    def is_calendar_schedule_update(message: dict[str, Any]) -> bool:
+        """Check whether an HTTP/2 directive invalidates the calendar schedule."""
+        return any(
+            resource.get("command") == "PUSH_CALENDAR_SCHEDULE_UPDATE"
+            for resource in AlexaAPI._http2_push_resources(message)
+        )
+
+    @staticmethod
     def parse_list_change(message: dict[str, Any]) -> dict[str, Any] | None:
         """Extract a list invalidation event from an Alexa push message.
 
@@ -3765,24 +4801,9 @@ class AlexaAPI:
         single = AlexaAPI.parse_list_change(message)
         if single is not None:
             return [single]
-        if not isinstance(message, dict):
-            return []
-        directive = message.get("directive")
-        payload = directive.get("payload") if isinstance(directive, dict) else None
-        updates = payload.get("renderingUpdates") if isinstance(payload, dict) else None
-        if not isinstance(updates, list):
-            return []
         events = []
-        for update in updates:
-            if not isinstance(update, dict):
-                continue
-            metadata = update.get("resourceMetadata")
-            if isinstance(metadata, str):
-                try:
-                    metadata = json.loads(metadata)
-                except JSONDecodeError:
-                    continue
-            event = AlexaAPI.parse_list_change(metadata)
+        for resource in AlexaAPI._http2_push_resources(message):
+            event = AlexaAPI.parse_list_change(resource)
             if event is not None:
                 events.append(event)
         return events

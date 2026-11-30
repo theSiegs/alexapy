@@ -14,6 +14,13 @@ LOGIN_APP_VERSION = "2.2.556530.0"
 CALL_VERSION = LOGIN_APP_VERSION  # Compatibility alias
 APP_NAME = "Alexa Media Player"
 
+# Alexa Android ElementsWHA bundle: MRM_GROUP_TYPE, DRAFT_GROUP_ID and
+# MAX_SELECTABLE_SPEAKERS (Hermes functions 41026 and 40920).
+MULTIROOM_MUSIC_GROUP_TYPE = "A3C9PE6TNYLTCH"
+MULTIROOM_DEVICE_CLUSTER_TYPE = "cluster"
+MULTIROOM_GROUP_DRAFT_ID = "draft"
+MULTIROOM_GROUP_MAX_MEMBERS = 10
+
 # The skills store answers the app's JSON pages only with this media type.
 SKILLS_STORE_ACCEPT = "application/vnd+amazon.uitoolkit+json;ns=1;fl=0"
 
@@ -106,6 +113,12 @@ LIST_MARKETPLACE_IDS = {
     "amazon.com.mx": "A1AM78C64UM0Y8",
     "amazon.com.br": "A2Q3Y263D00KWC",
 }
+# The lists service creates nothing, and answers without an envelope, when one
+# request carries too many items (50 failed and 10 worked in a live test), so
+# create_list_items sends at most this many items per request.
+LIST_ITEMS_PER_REQUEST = 10
+# errorType of the failures create_list_items reports for names it could not send.
+LIST_ITEMS_REQUEST_FAILED = "BulkRequestFailed"
 # https://developer.amazon.com/en-US/docs/alexa/alexa-voice-service/api-overview.html#endpoints
 HTTP2_NA = "alexa.na.gateway.devices.a2z.com"
 HTTP2_EU = "alexa.eu.gateway.devices.a2z.com"
@@ -121,6 +134,26 @@ HTTP2_AUTHORITY = {
     ".co.nz": HTTP2_FE,
 }
 HTTP2_DEFAULT = HTTP2_EU
+
+ALEXA_ENDPOINT_GROUP_ACI_PREFIX = "amzn1.alexa.endpointGroup."
+
+# The Alexa Android app's useDeviceGroup ->
+# convertDeviceGroupToApplianceGroup path supplies the group's entityId as
+# CreateGroupV2.spaceId. It is NOT the suffix of a Fuji Home.id. Request the
+# essential fields from the app's SmartHomeFdalFujiCommonsListDeviceGroups
+# operation, plus pagination completeness to avoid presenting a partial list.
+GQL_MULTIROOM_SPACES = """
+query SmartHomeFdalFujiCommonsListDeviceGroups {
+  listDeviceGroups(listDeviceGroupsInput: {}) {
+    deviceGroups {
+      id
+      friendlyName { value { text } }
+    }
+    completeResult
+    paginationInfo { nextToken }
+  }
+}
+"""
 
 GQL_SMARTHOME_QUERY = """
 query CustomerSmartHome {
@@ -185,6 +218,86 @@ query CustomerSmartHome {
                 driverIdentity
             }
         }
+    }
+}
+"""
+
+ALEXA_ENDPOINT_GROUP_ACI_PREFIX = "amzn1.alexa.endpointGroup."
+
+# Device groups in the official Alexa Android app use endpointGroup IDs and
+# endpoint member IDs, not Phoenix group IDs or appliance IDs.
+GQL_DEVICE_GROUPS = """
+query listDeviceGroups {
+    listDeviceGroups(listDeviceGroupsInput: {}) {
+        deviceGroups {
+            id
+            friendlyName { value { text } }
+            memberDevices {
+                items {
+                    id
+                    dmsIdentifier { dsn deviceType }
+                }
+            }
+            childDeviceGroups { id }
+            speakerConfiguration {
+                playMusicTargetingType
+                selectedSpeakers { endpointId type }
+            }
+        }
+        completeResult
+        paginationInfo { totalCount nextToken }
+    }
+}
+"""
+
+# Group mutation documents recovered from the Android Hermes bytecode.
+GQL_CREATE_DEVICE_GROUP = """
+mutation createDeviceGroup(
+    $friendlyName: String!
+    $memberDeviceIds: [String!]
+    $homeIds: [HomeId!]
+) {
+    createDeviceGroup(createDeviceGroupInput: {
+        friendlyName: $friendlyName
+        memberDeviceIds: $memberDeviceIds
+        homeIds: $homeIds
+    }) {
+        deviceGroup {
+            id
+            friendlyName { value { text } }
+            memberDevices { items { id } }
+        }
+    }
+}
+"""
+GQL_RENAME_DEVICE_GROUP = """
+mutation updateDeviceGroupFriendlyName(
+    $deviceGroupId: String!
+    $friendlyName: String!
+) {
+    updateDeviceGroup(updateDeviceGroupInput: {
+        deviceGroupId: $deviceGroupId
+        friendlyName: $friendlyName
+    }) {
+        deviceGroup { id friendlyName { value { text } } }
+    }
+}
+"""
+GQL_REPLACE_DEVICE_GROUP_MEMBERS = """
+mutation replaceDevicesInGroup($deviceGroupId: String!, $memberDeviceIds: [String!]) {
+    updateDeviceGroup(updateDeviceGroupInput: {
+        deviceGroupId: $deviceGroupId
+        memberDeviceIds: $memberDeviceIds
+        memberDeviceIdsUpdateOperation: REPLACE
+    }) {
+        deviceGroup { id }
+    }
+}
+"""
+GQL_DELETE_DEVICE_GROUP = """
+mutation deleteDeviceGroup($deviceGroupId: String!) {
+    deleteDeviceGroup(deleteDeviceGroupInput: {deviceGroupId: $deviceGroupId}) {
+        deviceGroupId
     }
 }
 """

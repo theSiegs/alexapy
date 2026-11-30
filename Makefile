@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Based on code from https://github.com/bachya/simplisafe-python/blob/dev/Makefile
+.PHONY: docs docs-install docs-check
 coverage:
 	#Not implemented yet
 	#poetry run py.test -s --verbose --cov-report term-missing --cov-report xml --cov=alexapy tests
@@ -19,10 +20,17 @@ ruff:
 	poetry run ruff check alexapy
 docstyle:
 	poetry run pydocstyle alexapy
-docs: docstyle
-	poetry run pip freeze > docs/requirements.txt
-	echo "alexapy" >> docs/requirements.txt
-	poetry run sphinx-build -b html docs docs/html
+# Use an isolated environment so Poetry's development dependencies cannot
+# downgrade the documentation toolchain or overwrite docs/requirements.txt.
+PYTHON ?= python3
+DOCS_PYTHON ?= .venv-docs/bin/python
+docs: docs-install docs-check
+docs-install:
+	$(PYTHON) -m venv .venv-docs
+	.venv-docs/bin/python -m pip install -r docs/requirements.txt -e .
+docs-check:
+	$(DOCS_PYTHON) -m unittest discover -s tests -p 'test_docs_generator.py'
+	$(DOCS_PYTHON) -m sphinx -E -b html -W --keep-going docs docs/_build/html
 # publish:
 # deprecated by semantic-release
 # 	poetry run python setup.py sdist bdist_wheel
@@ -39,6 +47,8 @@ test:
 		tests/test_device_settings.py \
 		tests/test_alarm_sound_settings.py \
 		tests/test_alarms.py \
+		tests/test_calendar_events.py \
+		tests/test_announcements.py \
 		tests/test_alexa_lists.py \
 		tests/test_equalizer.py \
 		tests/test_echo_name_and_skills.py \
@@ -57,6 +67,10 @@ test:
 		tests/test_secureauth_register.py \
 		tests/test_secureauth_store.py \
 		tests/test_secureauth_tokens.py \
-		tests/test_smart_home.py
+		tests/test_smart_home.py \
+		tests/test_multiroom_groups.py \
+		tests/test_smart_home_state.py \
+		tests/test_graphql_light_control.py \
+		tests/test_device_groups_gql.py
 typing:
 	poetry run mypy --ignore-missing-imports alexapy

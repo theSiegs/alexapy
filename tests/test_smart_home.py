@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -5,9 +6,11 @@ import pytest
 
 from alexapy.alexaapi import AlexaAPI
 from alexapy.const import (
+    GQL_DEVICE_GROUPS,
     GQL_FORGET_ENDPOINT,
     GQL_SET_ENDPOINT_ENABLEMENT,
     GQL_SET_ENDPOINT_FRIENDLY_NAME,
+    GQL_SMARTHOME_QUERY,
 )
 
 
@@ -45,6 +48,126 @@ def mock_requests(monkeypatch, *responses):
     req = AsyncMock(side_effect=list(responses))
     monkeypatch.setattr(AlexaAPI, "_static_request", req)
     return req
+
+
+@pytest.fixture(autouse=True)
+def fresh_group_locks(monkeypatch):
+    """Give every test its own group locks; a lock belongs to one event loop."""
+    monkeypatch.setattr(AlexaAPI, "_appliance_group_locks", {})
+
+
+class FakeGroups:
+    """Amazon's group API for one account, answering after a pause.
+
+    The pause lets other tasks run, so requests of overlapping calls
+    interleave unless the calls hold the group lock.
+    """
+
+    def __init__(self, *groups):
+        self.groups = [dict(g) for g in groups]
+        self.requests = []
+        self._next_id = 100
+
+    async def request(self, method, login, uri, data=None):
+        self.requests.append((login.email, method, uri))
+        await asyncio.sleep(0)
+        if method == "get":
+            return groups_response(*[dict(g) for g in self.groups])
+        if method == "post":
+            self._next_id += 1
+            self.groups.append(group(f"G{self._next_id}", data["name"]))
+        elif method == "put":
+            group_id = uri.rsplit("/", 1)[1]
+            self.groups = [data if g["groupId"] == group_id else g for g in self.groups]
+        elif method == "delete":
+            group_id = uri.rsplit("/", 1)[1]
+            self.groups = [g for g in self.groups if g["groupId"] != group_id]
+        return FakeResponse(json_body={})
+
+
+def device_groups_response(groups, *, complete=True, next_token=None, errors=None):
+    body = {
+        "data": {
+            "listDeviceGroups": {
+                "deviceGroups": groups,
+                "completeResult": complete,
+                "paginationInfo": {
+                    "totalCount": len(groups) if isinstance(groups, list) else 0,
+                    "nextToken": next_token,
+                },
+            }
+        }
+    }
+    if errors is not None:
+        body["errors"] = errors
+    return FakeResponse(json_body=body)
+
+
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_returns_native_groups(monkeypatch):
+    login = make_login()
+    groups = [
+        {
+            "id": "amzn1.alexa.endpointGroup.ABC",
+            "memberDevices": {
+                "items": [
+                    {
+                        "id": "E1",
+                        "dmsIdentifier": {"dsn": "SERIAL", "deviceType": "DEVICE"},
+                    }
+                ]
+            },
+            "speakerConfiguration": {
+                "playMusicTargetingType": "NONE",
+                "selectedSpeakers": [],
+            },
+        }
+    ]
+    req = mock_requests(monkeypatch, device_groups_response(groups))
+    assert await AlexaAPI.get_device_groups_gql(login) == groups
+    req.assert_awaited_once_with(
+        "post", login, "/nexus/v1/graphql", data={"query": GQL_DEVICE_GROUPS}
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_accepts_empty_complete_list(monkeypatch):
+    mock_requests(monkeypatch, device_groups_response([]))
+    assert await AlexaAPI.get_device_groups_gql(make_login()) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        device_groups_response([], complete=False),
+        device_groups_response([], next_token="next-page"),
+        FakeResponse(
+            json_body={
+                "data": {
+                    "listDeviceGroups": {
+                        "deviceGroups": [],
+                        "completeResult": True,
+                        "paginationInfo": {"totalCount": 1, "nextToken": None},
+                    }
+                }
+            }
+        ),
+        device_groups_response([], errors=[{"message": "Unauthorized"}]),
+        device_groups_response(None),
+        device_groups_response([{"name": "Missing ID"}]),
+        FakeResponse(json_body={"data": {}}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_rejects_incomplete_or_invalid(monkeypatch, body):
+    mock_requests(monkeypatch, body)
+    assert await AlexaAPI.get_device_groups_gql(make_login()) is None
+
+
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_unavailable(monkeypatch):
+    mock_requests(monkeypatch, None)
+    assert await AlexaAPI.get_device_groups_gql(make_login()) is None
 
 
 @pytest.mark.asyncio
@@ -140,6 +263,96 @@ async def test_create_appliance_group_not_found_afterwards(monkeypatch):
     )
 
     assert await AlexaAPI.create_appliance_group(make_login(), "Office") is None
+
+
+@pytest.mark.asyncio
+async def test_create_appliance_group_ambiguous_name(monkeypatch):
+    """Two new groups with the name: return none rather than guess."""
+    mock_requests(
+        monkeypatch,
+        groups_response(group("G1", "Office")),
+        FakeResponse(json_body={}),
+        groups_response(
+            group("G1", "Office"), group("G2", "Office"), group("G3", "Office")
+        ),
+    )
+
+    assert await AlexaAPI.create_appliance_group(make_login(), "Office") is None
+
+
+@pytest.mark.asyncio
+async def test_overlapping_creations_each_return_their_own_group(monkeypatch):
+    fake = FakeGroups()
+    monkeypatch.setattr(AlexaAPI, "_static_request", fake.request)
+    login = make_login()
+
+    first, second = await asyncio.gather(
+        AlexaAPI.create_appliance_group(login, "Office"),
+        AlexaAPI.create_appliance_group(login, "Office"),
+    )
+
+    assert {first["groupId"], second["groupId"]} == {"G101", "G102"}
+    # Each creation reads, posts and reads again before the next one starts.
+    methods = [method for _email, method, _uri in fake.requests]
+    assert methods == ["get", "post", "get", "get", "post", "get"]
+
+
+@pytest.mark.asyncio
+async def test_overlapping_changes_to_one_group_keep_both(monkeypatch):
+    fake = FakeGroups(group("G1", "Office", ["A1"]))
+    monkeypatch.setattr(AlexaAPI, "_static_request", fake.request)
+    login = make_login()
+
+    assert await asyncio.gather(
+        AlexaAPI.rename_appliance_group(login, "G1", "Study"),
+        AlexaAPI.set_appliance_group_members(login, "G1", ["A2"]),
+    ) == [True, True]
+
+    assert fake.groups[0]["name"] == "Study"
+    assert fake.groups[0]["applianceIds"] == ["A2"]
+
+
+@pytest.mark.asyncio
+async def test_delete_waits_for_a_change_in_progress(monkeypatch):
+    fake = FakeGroups(group("G1", "Office"))
+    monkeypatch.setattr(AlexaAPI, "_static_request", fake.request)
+    login = make_login()
+
+    await asyncio.gather(
+        AlexaAPI.rename_appliance_group(login, "G1", "Study"),
+        AlexaAPI.delete_appliance_group(login, "G1"),
+    )
+
+    methods = [method for _email, method, _uri in fake.requests]
+    assert methods == ["get", "put", "delete"]
+    assert fake.groups == []
+
+
+@pytest.mark.asyncio
+async def test_group_lock_is_per_account(monkeypatch):
+    fake = FakeGroups(group("G1", "Office"))
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def request(method, login, uri, data=None):
+        if login.email == "first@example.com":
+            held.set()
+            await release.wait()
+        return await fake.request(method, login, uri, data)
+
+    monkeypatch.setattr(AlexaAPI, "_static_request", request)
+    first = make_login(email="first@example.com")
+    other = make_login(email="other@example.com")
+
+    blocked = asyncio.ensure_future(AlexaAPI.rename_appliance_group(first, "G1", "A"))
+    await held.wait()
+    # Another account does not wait for the first one.
+    assert await asyncio.wait_for(
+        AlexaAPI.rename_appliance_group(other, "G1", "B"), timeout=1
+    )
+    assert not blocked.done()
+    release.set()
+    assert await blocked
 
 
 @pytest.mark.asyncio
@@ -268,6 +481,44 @@ async def test_discover_appliances(monkeypatch, response, expected):
 
 def gql_result(field, value):
     return FakeResponse(json_body={"data": {field: value}})
+
+
+@pytest.mark.asyncio
+async def test_graphql_request_uses_existing_static_transport(monkeypatch):
+    """All GraphQL operations use the established Alexa website API transport."""
+    account = make_login()
+    req = mock_requests(monkeypatch, gql_result("homes", {"items": []}))
+    result = await AlexaAPI._graphql_request(account, GQL_SMARTHOME_QUERY)
+    assert result is not None
+    req.assert_awaited_once_with(
+        "post",
+        account,
+        "/nexus/v1/graphql",
+        data={"query": GQL_SMARTHOME_QUERY},
+    )
+
+
+@pytest.mark.asyncio
+async def test_graphql_request_retains_mutation_variables(monkeypatch):
+    """Mutations preserve their existing GraphQL wire format."""
+    account = make_login()
+    req = mock_requests(
+        monkeypatch, gql_result("setEndpointEnablement", {"success": True})
+    )
+    variables = {"input": {"id": "E1", "enabled": True}}
+    result = await AlexaAPI._graphql_request(
+        account, GQL_SET_ENDPOINT_ENABLEMENT, variables=variables
+    )
+    assert result is not None
+    req.assert_awaited_once_with(
+        "post",
+        account,
+        "/nexus/v1/graphql",
+        data={
+            "query": GQL_SET_ENDPOINT_ENABLEMENT,
+            "variables": variables,
+        },
+    )
 
 
 @pytest.mark.asyncio
