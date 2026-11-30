@@ -112,6 +112,9 @@ class AlexaAPI:
     _gql_legacy_accounts: ClassVar[set[str]] = set()
     _sequence_queue: ClassVar[dict[Any, list[dict[Any, Any]]]] = {}
     _sequence_lock: ClassVar[dict[Any, asyncio.Lock]] = {}
+    # Group changes read the groups and write back, so the changes of one
+    # account must not overlap, see _appliance_group_lock().
+    _appliance_group_locks: ClassVar[dict[str, asyncio.Lock]] = {}
 
     def __init__(self, device, login: AlexaLogin):
         """Initialize Alexa device."""
@@ -2788,6 +2791,18 @@ class AlexaAPI:
         return f"/api/phoenix/group/{urllib.parse.quote(group_id, safe='')}"
 
     @staticmethod
+    def _appliance_group_lock(login: AlexaLogin) -> asyncio.Lock:
+        """Return the lock that serializes the group changes of one account.
+
+        Creating a group reads the groups before and after the request, and
+        renaming a group or changing its members reads the group and writes
+        the whole document back. Overlapping changes of one account could
+        otherwise return the wrong new group or undo each other. The lock is
+        kept per account email, so it also holds across a new login object.
+        """
+        return AlexaAPI._appliance_group_locks.setdefault(login.email, asyncio.Lock())
+
+    @staticmethod
     @_catch_all_exceptions
     async def create_appliance_group(
         login: AlexaLogin, name: str, appliance_ids: list[str] | None = None
@@ -2796,7 +2811,11 @@ class AlexaAPI:
 
         Amazon answers without a body, so the groups are read before and after
         the request. The new group is the one with the given name that was not
-        there before.
+        there before. Group changes of one account through this class run one
+        after the other, so another change cannot slip in between. A group with
+        the same name that appears in the meantime from elsewhere, such as the
+        Alexa app, makes the result ambiguous; then None is returned rather
+        than a guess.
 
         Args:
             login (AlexaLogin): Successfully logged in AlexaLogin
@@ -2806,58 +2825,74 @@ class AlexaAPI:
 
         Returns:
             The document of the new group, or None if the name is empty, the
-            groups cannot be read, the request failed or the new group is not
-            in the list afterwards.
+            groups cannot be read, the request failed, the new group is not in
+            the list afterwards or more than one new group has the name.
 
         """
         if not name:
             return None
-        before = await AlexaAPI.get_appliance_groups(login)
-        if before is None:
+        async with AlexaAPI._appliance_group_lock(login):
+            before = await AlexaAPI.get_appliance_groups(login)
+            if before is None:
+                return None
+            known = {group.get("groupId") for group in before}
+            response = await AlexaAPI._static_request(
+                "post",
+                login,
+                "/api/phoenix/group",
+                data={
+                    "name": name,
+                    "type": "SPACE",
+                    "applianceIds": list(dict.fromkeys(appliance_ids or [])),
+                    "defaults": [],
+                    "childIds": [],
+                },
+            )
+            if response is None:
+                return None
+            after = await AlexaAPI.get_appliance_groups(login)
+        created = [
+            group
+            for group in after or []
+            if group.get("name") == name and group.get("groupId") not in known
+        ]
+        if len(created) > 1:
+            _LOGGER.warning(
+                "%s: %s new smart-home groups have the requested name; "
+                "not guessing which one was created",
+                hide_email(login.email),
+                len(created),
+            )
             return None
-        known = {group.get("groupId") for group in before}
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/api/phoenix/group",
-            data={
-                "name": name,
-                "type": "SPACE",
-                "applianceIds": list(dict.fromkeys(appliance_ids or [])),
-                "defaults": [],
-                "childIds": [],
-            },
-        )
-        if response is None:
-            return None
-        after = await AlexaAPI.get_appliance_groups(login)
-        return next(
-            (
-                group
-                for group in after or []
-                if group.get("name") == name and group.get("groupId") not in known
-            ),
-            None,
-        )
+        return created[0] if created else None
 
     @staticmethod
     async def _update_appliance_group(
         login: AlexaLogin, group_id: str, changes: dict[str, Any]
     ) -> bool:
-        """Write changed fields of a group and send the rest back unchanged."""
-        groups = await AlexaAPI.get_appliance_groups(login)
-        group = next((g for g in groups or [] if g.get("groupId") == group_id), None)
-        if group is None:
-            _LOGGER.debug(
-                "%s: Smart-home group %s not found", hide_email(login.email), group_id
+        """Write changed fields of a group and send the rest back unchanged.
+
+        The read and the write hold the group lock of the account, so another
+        change cannot write in between and be undone.
+        """
+        async with AlexaAPI._appliance_group_lock(login):
+            groups = await AlexaAPI.get_appliance_groups(login)
+            group = next(
+                (g for g in groups or [] if g.get("groupId") == group_id), None
             )
-            return False
-        response = await AlexaAPI._static_request(
-            "put",
-            login,
-            AlexaAPI._appliance_group_uri(group_id),
-            data={**group, **changes},
-        )
+            if group is None:
+                _LOGGER.debug(
+                    "%s: Smart-home group %s not found",
+                    hide_email(login.email),
+                    group_id,
+                )
+                return False
+            response = await AlexaAPI._static_request(
+                "put",
+                login,
+                AlexaAPI._appliance_group_uri(group_id),
+                data={**group, **changes},
+            )
         return response is not None
 
     @staticmethod
@@ -2923,9 +2958,10 @@ class AlexaAPI:
         """
         if not group_id:
             return False
-        response = await AlexaAPI._static_request(
-            "delete", login, AlexaAPI._appliance_group_uri(group_id)
-        )
+        async with AlexaAPI._appliance_group_lock(login):
+            response = await AlexaAPI._static_request(
+                "delete", login, AlexaAPI._appliance_group_uri(group_id)
+            )
         return response is not None
 
     @staticmethod
