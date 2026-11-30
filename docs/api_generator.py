@@ -155,6 +155,16 @@ METHOD_GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
             "clear_history",
         ),
     ),
+    "calendar": (
+        "Calendar",
+        (
+            "get_calendar_accounts",
+            "get_calendar_events",
+            "get_calendar_event",
+            "get_calendar_schedule",
+            "is_calendar_schedule_update",
+        ),
+    ),
     "account": (
         "Account and diagnostics",
         (

@@ -10,13 +10,14 @@ https://gitlab.com/keatontaylor/alexapy
 
 import asyncio
 import contextlib
+import datetime
 import json
 import logging
 import math
 import random
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from json.decoder import JSONDecodeError
 from types import NoneType
@@ -105,6 +106,15 @@ def _min_expo_wait(min_wait: float):
             yield v
 
     return f
+
+
+@dataclass(frozen=True, repr=False)
+class _CalendarEventKey:
+    """Identify one calendar event; the default repr shows none of the values."""
+
+    event_id: str
+    calendar_id: str
+    account_id: str
 
 
 class AlexaAPI:
@@ -432,12 +442,16 @@ class AlexaAPI:
         query: dict[str, str | int] | None = None,
         sub_domain: str = "alexa",
         with_status: bool = False,
+        use_discovered_api_base: bool = False,
     ) -> tuple[int, ClientResponse] | ClientResponse | None:
         await login._refresh_session_if_expired()
         session = login.session
-        url: URL = URL("https://" + sub_domain + "." + login.url + uri).update_query(
-            query
+        base_url = (
+            await AlexaAPI._get_alexa_api_base(login)
+            if use_discovered_api_base
+            else "https://" + sub_domain + "." + login.url
         )
+        url: URL = URL(base_url + uri).update_query(query)
         # _LOGGER.debug("%s: %s: Trying static %s: %s : with uri: %s data %s query %s",
         #                hide_email(login.email)
         #                method,
@@ -470,7 +484,7 @@ class AlexaAPI:
             raise AlexapyLoginError("Session is closed")
         profile = (
             RequestProfile.WEB_API
-            if sub_domain == "alexa"
+            if sub_domain == "alexa" or use_discovered_api_base
             else RequestProfile.AUXILIARY_API
         )
         response = await send_request(
@@ -492,7 +506,8 @@ class AlexaAPI:
             response.content_type,
         )
 
-        if response.status == 401 and await login.test_loggedin():
+        session_verified = response.status == 401 and await login.test_loggedin()
+        if session_verified:
             additional_headers = await AlexaAPI._refresh_csrf_overrides(
                 login, url, additional_headers
             )
@@ -573,9 +588,19 @@ class AlexaAPI:
                         query=query,
                         sub_domain=sub_domain,
                         with_status=with_status,
+                        use_discovered_api_base=use_discovered_api_base,
                     )
                 finally:
                     login._rate_retry_inflight = False
+
+        if use_discovered_api_base and session_verified and response.status == 401:
+            # The login was just verified, so only this API host rejects the
+            # request. Report a failure without marking the whole login failed.
+            _LOGGER.debug(
+                "%s: Discovered API host rejected a verified login",
+                hide_email(login.email),
+            )
+            return None
 
         if with_status:
             if response.status == 401:
@@ -2770,6 +2795,200 @@ class AlexaAPI:
 
     @staticmethod
     @_catch_all_exceptions
+    async def get_calendar_events(
+        login: AlexaLogin, start: datetime.datetime, end: datetime.datetime
+    ) -> list[dict[str, Any]] | None:
+        """Fetch all calendar events for the signed-in account and date range."""
+        if (
+            not isinstance(start, datetime.datetime)
+            or not isinstance(end, datetime.datetime)
+            or start.utcoffset() is None
+            or end.utcoffset() is None
+            or end <= start
+        ):
+            raise ValueError(
+                "Calendar dates must be increasing, timezone-aware datetimes"
+            )
+
+        response = await AlexaAPI._static_request(
+            "post",
+            login,
+            "/api/profile/graphql",
+            data={
+                "query": (
+                    "query ElementsRemindersAlarmsTimers_listProfiles "
+                    "{ account { customerId } }"
+                ),
+                "operationName": "ElementsRemindersAlarmsTimers_listProfiles",
+            },
+            use_discovered_api_base=True,
+        )
+        person_id, valid = await get_json_value(
+            response, "data.account.customerId", str
+        )
+        if not valid or not person_id:
+            return None
+
+        query = {
+            "startDateTime": str(int(start.timestamp() * 1000)),
+            "endDateTime": str(int(end.timestamp() * 1000)),
+            "pageSize": "250",
+            "pagingBackward": "false",
+            "includeMetadata": "true",
+        }
+        events: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for _ in range(20):
+            response = await AlexaAPI._static_request(
+                "get",
+                login,
+                "/api/calendar/events/getEvents/"
+                + urllib.parse.quote(person_id, safe=""),
+                query=query,
+                use_discovered_api_base=True,
+            )
+            body, valid = await get_json_value(response, None, dict)
+            if not valid or not isinstance(body.get("events"), list):
+                return None
+            if any(not isinstance(event, dict) for event in body["events"]):
+                return None
+            events.extend(body["events"])
+            token = body.get("paginationToken")
+            if token is None or token == "":
+                return events
+            if not isinstance(token, str) or token in seen:
+                return None
+            seen.add(token)
+            query["paginationToken"] = token
+        return None
+
+    @staticmethod
+    async def get_calendar_event(
+        login: AlexaLogin, event: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Fetch details for an event returned by get_calendar_events."""
+        if not isinstance(event, dict) or any(
+            not isinstance(event.get(key), str) or not event[key]
+            for key in ("id", "calendarId", "calendarAccountId")
+        ):
+            raise ValueError(
+                "Calendar event must have id, calendarId and calendarAccountId"
+            )
+        # Pass only an opaque key on, so a logged error cannot hold event details.
+        key = _CalendarEventKey(
+            event["id"], event["calendarId"], event["calendarAccountId"]
+        )
+        return await AlexaAPI._get_calendar_event(login, key)
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def _get_calendar_event(
+        login: AlexaLogin, key: "_CalendarEventKey"
+    ) -> dict[str, Any] | None:
+        """Send the detail request for one calendar event."""
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/calendar/events/getEvent/"
+            + urllib.parse.quote(key.event_id, safe=""),
+            query={
+                "calendarId": key.calendar_id,
+                "generatedAccountId": key.account_id,
+                "includeMetadata": "true",
+            },
+            use_discovered_api_base=True,
+        )
+        result, valid = await get_json_value(response, "event", dict)
+        return result if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_calendar_accounts(login: AlexaLogin) -> dict[str, Any] | None:
+        """Return the current account's linked calendar providers and metadata."""
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/calendar/accounts",
+            query={
+                "customerId": login.customer_id,
+                "personalized": "true",
+                "thirdPartyRefreshRequired": "false",
+                "writePreferencesRequired": "true",
+            },
+            use_discovered_api_base=True,
+        )
+        body, valid = await get_json_value(response, None, dict)
+        return body if valid and isinstance(body.get("accountList"), list) else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_calendar_schedule(
+        login: AlexaLogin,
+        start: datetime.datetime | None = None,
+        end: datetime.datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Fetch the complete schedule and first-page account metadata.
+
+        Without a range, poll the next minute as the Alexa app does. A schedule
+        includes reminders as well as calendar events. Subsequent page metadata
+        is not merged because Amazon may return different per-page preferences.
+        """
+        if start is None and end is None:
+            start = datetime.datetime.now(datetime.UTC)
+            end = start + datetime.timedelta(minutes=1)
+        if (
+            not isinstance(start, datetime.datetime)
+            or not isinstance(end, datetime.datetime)
+            or start.utcoffset() is None
+            or end.utcoffset() is None
+            or end <= start
+        ):
+            raise ValueError(
+                "Calendar dates must be increasing, timezone-aware datetimes"
+            )
+
+        query = {
+            "startDateTime": start.astimezone(datetime.UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "endDateTime": end.astimezone(datetime.UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "maxTimeOffsetFromRealTimeData": "1800",
+            "pagingBackward": "false",
+            "pageSize": "250",
+            "includeAccountMetadata": "true",
+        }
+        first: dict[str, Any] | None = None
+        items: list[Any] = []
+        seen: set[str] = set()
+        for _ in range(20):
+            response = await AlexaAPI._static_request(
+                "get",
+                login,
+                "/api/calendar/events/getSchedule",
+                query=query,
+                use_discovered_api_base=True,
+            )
+            page, valid = await get_json_value(response, None, dict)
+            if not valid or not isinstance(page.get("scheduleItemList"), list):
+                return None
+            if first is None:
+                first = page.copy()
+            items.extend(page["scheduleItemList"])
+            token = page.get("paginationToken")
+            if token is None or token == "":
+                first["scheduleItemList"] = items
+                first["paginationToken"] = None
+                return first
+            if not isinstance(token, str) or token in seen:
+                return None
+            seen.add(token)
+            query["paginationToken"] = token
+        return None
+
+    @staticmethod
+    @_catch_all_exceptions
     async def set_light_state_gql(
         login: AlexaLogin,
         entity_id: str,
@@ -4005,6 +4224,34 @@ class AlexaAPI:
         return response is not None and 200 <= response.status < 300
 
     @staticmethod
+    def _http2_push_resources(message: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        """Yield decoded metadata records from an HTTP/2 push directive."""
+        directive = message.get("directive") if isinstance(message, dict) else None
+        payload = directive.get("payload") if isinstance(directive, dict) else None
+        updates = payload.get("renderingUpdates") if isinstance(payload, dict) else None
+        if not isinstance(updates, list):
+            return
+        for update in updates:
+            if not isinstance(update, dict):
+                continue
+            metadata = update.get("resourceMetadata")
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except JSONDecodeError:
+                    continue
+            if isinstance(metadata, dict):
+                yield metadata
+
+    @staticmethod
+    def is_calendar_schedule_update(message: dict[str, Any]) -> bool:
+        """Check whether an HTTP/2 directive invalidates the calendar schedule."""
+        return any(
+            resource.get("command") == "PUSH_CALENDAR_SCHEDULE_UPDATE"
+            for resource in AlexaAPI._http2_push_resources(message)
+        )
+
+    @staticmethod
     def parse_list_change(message: dict[str, Any]) -> dict[str, Any] | None:
         """Extract a list invalidation event from an Alexa push message.
 
@@ -4041,24 +4288,9 @@ class AlexaAPI:
         single = AlexaAPI.parse_list_change(message)
         if single is not None:
             return [single]
-        if not isinstance(message, dict):
-            return []
-        directive = message.get("directive")
-        payload = directive.get("payload") if isinstance(directive, dict) else None
-        updates = payload.get("renderingUpdates") if isinstance(payload, dict) else None
-        if not isinstance(updates, list):
-            return []
         events = []
-        for update in updates:
-            if not isinstance(update, dict):
-                continue
-            metadata = update.get("resourceMetadata")
-            if isinstance(metadata, str):
-                try:
-                    metadata = json.loads(metadata)
-                except JSONDecodeError:
-                    continue
-            event = AlexaAPI.parse_list_change(metadata)
+        for resource in AlexaAPI._http2_push_resources(message):
+            event = AlexaAPI.parse_list_change(resource)
             if event is not None:
                 events.append(event)
         return events
