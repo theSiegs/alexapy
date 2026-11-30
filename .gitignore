@@ -106,3 +106,15 @@ venv.bak/
 # macOS files
 ._*
 .DS_Store
+
+# Generated API documentation
+docs/api/
+docs/_build/
+docs/html/
+docs/_sources/
+docs/_static/
+.venv-docs/
+
+# Local credentials and enrollment state created by scripts/prove.py
+/secureauth-creds.json
+/secureauth-flow.json

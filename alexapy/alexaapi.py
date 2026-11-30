@@ -684,38 +684,39 @@ class AlexaAPI:
         API and is the basis of play_music, send_announcement, and send_tts.
 
         Args:
-        sequence (string): The Alexa sequence.  Supported list below.
-        customer_id (string): CustomerId to use for authorization. When none
-                             specified this defaults to the logged in user. Used
-                             with households where others may have their own
-                             music.
-        queue_delay (float, optional): The number of seconds to wait
-                                    for commands to queue together.
-                                    Defaults to 1.5.
-                                    Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
-        **kwargs : Each named variable must match a recognized Amazon variable
-                   within the operationPayload. Please see examples in
-                   play_music, send_announcement, and send_tts.
-                   Variables with value None are removed from the operationPayload.
-                   Variables prefixed with "root_" will be added to the root node instead.
+            sequence (string): The Alexa sequence.  Supported list below.
+            customer_id (string): CustomerId to use for authorization. When none
+                                 specified this defaults to the logged in user. Used
+                                 with households where others may have their own
+                                 music.
+            queue_delay (float, optional): The number of seconds to wait
+                                        for commands to queue together.
+                                        Defaults to 1.5.
+                                        Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
+            **kwargs : Each named variable must match a recognized Amazon variable
+                       within the operationPayload. Please see examples in
+                       play_music, send_announcement, and send_tts.
+                       Variables with value None are removed from the operationPayload.
+                       Variables prefixed with ``root_`` will be added to the root node instead.
 
-        Supported sequences:
-        Alexa.Weather.Play
-        Alexa.Traffic.Play
-        Alexa.FlashBriefing.Play
-        Alexa.GoodMorning.Play
-        Alexa.GoodNight.Play
-        Alexa.SingASong.Play
-        Alexa.TellStory.Play
-        Alexa.FunFact.Play
-        Alexa.Joke.Play
-        Alexa.CleanUp.Play
-        Alexa.Music.PlaySearchPhrase
-        Alexa.Calendar.PlayTomorrow
-        Alexa.Calendar.PlayToday
-        Alexa.Calendar.PlayNext
-        https://github.com/custom-components/alexa_media_player/wiki#sequence-commands-versions--100
+        Supported sequences::
+
+            Alexa.Weather.Play
+            Alexa.Traffic.Play
+            Alexa.FlashBriefing.Play
+            Alexa.GoodMorning.Play
+            Alexa.GoodNight.Play
+            Alexa.SingASong.Play
+            Alexa.TellStory.Play
+            Alexa.FunFact.Play
+            Alexa.Joke.Play
+            Alexa.CleanUp.Play
+            Alexa.Music.PlaySearchPhrase
+            Alexa.Calendar.PlayTomorrow
+            Alexa.Calendar.PlayToday
+            Alexa.Calendar.PlayNext
+            https://github.com/custom-components/alexa_media_player/wiki#sequence-commands-versions--100
 
         """  # noqa: E501
         extra = extra or {}
@@ -1115,24 +1116,24 @@ class AlexaAPI:
         should be used instead.
 
         Args:
-        message (string): The message to speak. For canned messages, the message
-                            must start with `alexa.cannedtts.speak` as discovered
-                            in the routines.
-        customer_id (string): CustomerId to use for authorization. When none
-                             specified this defaults to the logged in user. Used
-                             with households where others may have their own
-                             music.
-        targets (list(string)): WARNING: This is currently non functional due
-                                to Alexa's API and is only included for future
-                                proofing.
-                                List of serialNumber or accountName to send the
-                                tts to. Only those in this AlexaAPI
-                                account will be searched. If None, announce
-                                will be self.
-        queue_delay (float, optional): The number of seconds to wait
-                                          for commands to queue together.
-                                          Defaults to 1.5.
-                                          Must be positive.
+            message (string): The message to speak. For canned messages, the message
+                                must start with `alexa.cannedtts.speak` as discovered
+                                in the routines.
+            customer_id (string): CustomerId to use for authorization. When none
+                                 specified this defaults to the logged in user. Used
+                                 with households where others may have their own
+                                 music.
+            targets (list(string)): WARNING: This is currently non functional due
+                                    to Alexa's API and is only included for future
+                                    proofing.
+                                    List of serialNumber or accountName to send the
+                                    tts to. Only those in this AlexaAPI
+                                    account will be searched. If None, announce
+                                    will be self.
+            queue_delay (float, optional): The number of seconds to wait
+                                              for commands to queue together.
+                                              Defaults to 1.5.
+                                              Must be positive.
 
         """
         if message.startswith("alexa.cannedtts.speak"):
@@ -1180,22 +1181,22 @@ class AlexaAPI:
         It will beep prior to speaking.
 
         Args:
-        message (string): The message to speak or display.
-        method (string): speak, show, or all
-        title (string): title to display on Echo show
-        customer_id (string): CustomerId to use for authorization. When none
-                             specified this defaults to the logged in user. Used
-                             with households where others may have their own
-                             music.
-        targets (list(string)): List of serialNumber or accountName to send the
-                                announcement to. Only those in this AlexaAPI
-                                account will be searched. If None, announce
-                                will be self.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
+            message (string): The message to speak or display.
+            method (string): speak, show, or all
+            title (string): title to display on Echo show
+            customer_id (string): CustomerId to use for authorization. When none
+                                 specified this defaults to the logged in user. Used
+                                 with households where others may have their own
+                                 music.
+            targets (list(string)): List of serialNumber or accountName to send the
+                                    announcement to. Only those in this AlexaAPI
+                                    account will be searched. If None, announce
+                                    will be self.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
 
         """
         extra = extra or {}
@@ -1249,15 +1250,15 @@ class AlexaAPI:
         should be a static method.
 
         Args:
-        message (string): The message to push to the mobile device.
-        title (string): Title for push notification
-        customer_id (string): CustomerId to use for sending. When none
-                              specified this defaults to the logged in user.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
+            message (string): The message to push to the mobile device.
+            title (string): Title for push notification
+            customer_id (string): CustomerId to use for sending. When none
+                                  specified this defaults to the logged in user.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
 
         """
         extra = extra or {}
@@ -1288,15 +1289,15 @@ class AlexaAPI:
         notification to drop in on a specific device.
 
         Args:
-        message (string): The message to push to the mobile device.
-        title (string): Title for push notification
-        customer_id (string): CustomerId to use for sending. When none
-                              specified this defaults to the logged in user.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        extra (Dict): Extra dictionary array; functionality undetermined
+            message (string): The message to push to the mobile device.
+            title (string): Title for push notification
+            customer_id (string): CustomerId to use for sending. When none
+                                  specified this defaults to the logged in user.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
+            extra (Dict): Extra dictionary array; functionality undetermined
 
         """
         extra = extra or {}
@@ -1366,13 +1367,13 @@ class AlexaAPI:
         """Set volume.
 
         Args:
-        volume (float): The volume between 0 and 1.
-        customer_id (string): CustomerId to use for sending. When none
-                              specified this defaults to the logged in user.
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
+            volume (float): The volume between 0 and 1.
+            customer_id (string): CustomerId to use for sending. When none
+                                  specified this defaults to the logged in user.
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
 
         """
         await self.send_sequence(
@@ -1605,13 +1606,13 @@ class AlexaAPI:
         ``isChildDirectedDevice``.
 
         Args:
-        login (AlexaLogin): Successfully logged in AlexaLogin
-        serial (str): The device serial number
-        device_type (str): The device type
+            login (AlexaLogin): Successfully logged in AlexaLogin
+            serial (str): The device serial number
+            device_type (str): The device type
 
         Returns:
-        Optional[bool]: True if Amazon Kids is active, False if not,
-            None if the state could not be determined.
+            Optional[bool]: True if Amazon Kids is active, False if not,
+                None if the state could not be determined.
 
         """
         response = await AlexaAPI._static_request(
@@ -2471,13 +2472,12 @@ class AlexaAPI:
         """Set Guard state.
 
         Args:
-        entity_id (str): numeric ending of applianceId of RedRock Panel
-        state (str): AWAY, HOME
-        queue_delay (float, optional): The number of seconds to wait
-                                        for commands to queue together.
-                                        Defaults to 1.5.
-                                        Must be positive.
-        Returns json
+            entity_id (str): numeric ending of applianceId of RedRock Panel
+            state (str): AWAY, HOME
+            queue_delay (float, optional): The number of seconds to wait
+                                            for commands to queue together.
+                                            Defaults to 1.5.
+                                            Must be positive.
 
         """
         _LOGGER.debug(
