@@ -6,6 +6,7 @@ import pytest
 
 from alexapy.alexaapi import AlexaAPI
 from alexapy.const import (
+    GQL_DEVICE_GROUPS,
     GQL_FORGET_ENDPOINT,
     GQL_SET_ENDPOINT_ENABLEMENT,
     GQL_SET_ENDPOINT_FRIENDLY_NAME,
@@ -82,6 +83,91 @@ class FakeGroups:
             group_id = uri.rsplit("/", 1)[1]
             self.groups = [g for g in self.groups if g["groupId"] != group_id]
         return FakeResponse(json_body={})
+
+
+def device_groups_response(groups, *, complete=True, next_token=None, errors=None):
+    body = {
+        "data": {
+            "listDeviceGroups": {
+                "deviceGroups": groups,
+                "completeResult": complete,
+                "paginationInfo": {
+                    "totalCount": len(groups) if isinstance(groups, list) else 0,
+                    "nextToken": next_token,
+                },
+            }
+        }
+    }
+    if errors is not None:
+        body["errors"] = errors
+    return FakeResponse(json_body=body)
+
+
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_returns_native_groups(monkeypatch):
+    login = make_login()
+    groups = [
+        {
+            "id": "amzn1.alexa.endpointGroup.ABC",
+            "memberDevices": {
+                "items": [
+                    {
+                        "id": "E1",
+                        "dmsIdentifier": {"dsn": "SERIAL", "deviceType": "DEVICE"},
+                    }
+                ]
+            },
+            "speakerConfiguration": {
+                "playMusicTargetingType": "NONE",
+                "selectedSpeakers": [],
+            },
+        }
+    ]
+    req = mock_requests(monkeypatch, device_groups_response(groups))
+    assert await AlexaAPI.get_device_groups_gql(login) == groups
+    req.assert_awaited_once_with(
+        "post", login, "/nexus/v1/graphql", data={"query": GQL_DEVICE_GROUPS}
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_accepts_empty_complete_list(monkeypatch):
+    mock_requests(monkeypatch, device_groups_response([]))
+    assert await AlexaAPI.get_device_groups_gql(make_login()) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        device_groups_response([], complete=False),
+        device_groups_response([], next_token="next-page"),
+        FakeResponse(
+            json_body={
+                "data": {
+                    "listDeviceGroups": {
+                        "deviceGroups": [],
+                        "completeResult": True,
+                        "paginationInfo": {"totalCount": 1, "nextToken": None},
+                    }
+                }
+            }
+        ),
+        device_groups_response([], errors=[{"message": "Unauthorized"}]),
+        device_groups_response(None),
+        device_groups_response([{"name": "Missing ID"}]),
+        FakeResponse(json_body={"data": {}}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_rejects_incomplete_or_invalid(monkeypatch, body):
+    mock_requests(monkeypatch, body)
+    assert await AlexaAPI.get_device_groups_gql(make_login()) is None
+
+
+@pytest.mark.asyncio
+async def test_get_device_groups_gql_unavailable(monkeypatch):
+    mock_requests(monkeypatch, None)
+    assert await AlexaAPI.get_device_groups_gql(make_login()) is None
 
 
 @pytest.mark.asyncio

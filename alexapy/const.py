@@ -222,6 +222,86 @@ query CustomerSmartHome {
 }
 """
 
+ALEXA_ENDPOINT_GROUP_ACI_PREFIX = "amzn1.alexa.endpointGroup."
+
+# Device groups in the official Alexa Android app use endpointGroup IDs and
+# endpoint member IDs, not Phoenix group IDs or appliance IDs.
+GQL_DEVICE_GROUPS = """
+query listDeviceGroups {
+    listDeviceGroups(listDeviceGroupsInput: {}) {
+        deviceGroups {
+            id
+            friendlyName { value { text } }
+            memberDevices {
+                items {
+                    id
+                    dmsIdentifier { dsn deviceType }
+                }
+            }
+            childDeviceGroups { id }
+            speakerConfiguration {
+                playMusicTargetingType
+                selectedSpeakers { endpointId type }
+            }
+        }
+        completeResult
+        paginationInfo { totalCount nextToken }
+    }
+}
+"""
+
+# Group mutation documents recovered from the Android Hermes bytecode.
+GQL_CREATE_DEVICE_GROUP = """
+mutation createDeviceGroup(
+    $friendlyName: String!
+    $memberDeviceIds: [String!]
+    $homeIds: [HomeId!]
+) {
+    createDeviceGroup(createDeviceGroupInput: {
+        friendlyName: $friendlyName
+        memberDeviceIds: $memberDeviceIds
+        homeIds: $homeIds
+    }) {
+        deviceGroup {
+            id
+            friendlyName { value { text } }
+            memberDevices { items { id } }
+        }
+    }
+}
+"""
+GQL_RENAME_DEVICE_GROUP = """
+mutation updateDeviceGroupFriendlyName(
+    $deviceGroupId: String!
+    $friendlyName: String!
+) {
+    updateDeviceGroup(updateDeviceGroupInput: {
+        deviceGroupId: $deviceGroupId
+        friendlyName: $friendlyName
+    }) {
+        deviceGroup { id friendlyName { value { text } } }
+    }
+}
+"""
+GQL_REPLACE_DEVICE_GROUP_MEMBERS = """
+mutation replaceDevicesInGroup($deviceGroupId: String!, $memberDeviceIds: [String!]) {
+    updateDeviceGroup(updateDeviceGroupInput: {
+        deviceGroupId: $deviceGroupId
+        memberDeviceIds: $memberDeviceIds
+        memberDeviceIdsUpdateOperation: REPLACE
+    }) {
+        deviceGroup { id }
+    }
+}
+"""
+GQL_DELETE_DEVICE_GROUP = """
+mutation deleteDeviceGroup($deviceGroupId: String!) {
+    deleteDeviceGroup(deleteDeviceGroupInput: {deviceGroupId: $deviceGroupId}) {
+        deviceGroupId
+    }
+}
+"""
+
 # Smart-home endpoint mutations. They take the endpoint ``id`` of
 # GQL_SMARTHOME_QUERY (amzn1.alexa.endpoint...), not the legacy applianceId.
 GQL_SET_ENDPOINT_FRIENDLY_NAME = """

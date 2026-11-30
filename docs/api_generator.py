@@ -83,6 +83,11 @@ METHOD_GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
             "set_light_state",
             "get_entity_state_gql",
             "set_light_state_gql",
+            "get_device_groups_gql",
+            "create_device_group_gql",
+            "rename_device_group_gql",
+            "set_device_group_members_gql",
+            "delete_device_group_gql",
         ),
     ),
     "notifications": (
