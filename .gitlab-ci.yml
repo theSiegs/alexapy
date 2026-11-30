@@ -66,14 +66,22 @@ check_vulns:
 
 docs:
   stage: build
+  # Documentation uses an isolated modern Sphinx environment; the shared
+  # Poetry dev group still pins an older Sphinx release.
+  before_script:
+    - python --version
   script:
     - make docs
   rules:
     - changes:
-        # Will include the job and set to when:manual
-        # if any of the follow paths match a modified file.
-        - alexapy/*
-        - docs/*
+        - .readthedocs.yaml
+        - .gitlab-ci.yml
+        - Makefile
+        - README.md
+        - pyproject.toml
+        - alexapy/**/*
+        - docs/**/*
+        - tests/test_docs_generator.py
 
 bump_and_publish:
   stage: build

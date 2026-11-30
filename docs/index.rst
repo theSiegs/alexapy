@@ -1,29 +1,31 @@
-.. alexapy documentation master file, created by
-   sphinx-quickstart on Sat Feb 13 23:32:50 2021.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
+AlexaPy
+========
 
-Welcome to alexapy's documentation!
-=======================================
+Python library for controlling Alexa devices programmatically, originally built
+for the Alexa Media Player integration for Home Assistant.
+
+.. warning::
+   Alexa has no official API for this library. Functionality may stop working
+   without warning.
 
 .. toctree::
    :maxdepth: 2
-   :caption: Contents:
+   :caption: Documentation
+   :titlesonly:
 
-.. mdinclude:: ../README.md
-
-
-API Reference
-=============
+   getting-started
+   api/index
 
 .. toctree::
-   :maxdepth: 3
+   :maxdepth: 2
+   :caption: Development
+   :titlesonly:
 
-   alexapy/alexapy
+   api-client-modernization
 
-Indices and tables
-==================
+Project links
+-------------
 
-* :ref:`genindex`
-* :ref:`modindex`
-* :ref:`search`
+* `Source repository <https://gitlab.com/keatontaylor/alexapy>`_
+* `Issue tracker <https://gitlab.com/keatontaylor/alexapy/-/issues>`_
+* `PyPI <https://pypi.org/project/alexapy/>`_
