@@ -35,6 +35,8 @@ from .const import (
     GQL_SET_ENDPOINT_FRIENDLY_NAME,
     GQL_SMARTHOME_QUERY,
     GQL_SMARTHOME_QUERY_LEGACY,
+    LIST_ITEMS_PER_REQUEST,
+    LIST_ITEMS_REQUEST_FAILED,
     LIST_MARKETPLACE_IDS,
     LOCALE_KEY,
     LOGIN_APP_VERSION,
@@ -3607,10 +3609,50 @@ class AlexaAPI:
     async def create_list_items(
         login: AlexaLogin, list_id: str, names: list[str]
     ) -> dict[str, Any] | None:
-        """Create keyword items in bulk; preserve per-item failures in the response."""
+        """Create keyword items in bulk; preserve per-item failures in the response.
+
+        The service creates nothing when one request carries too many items, so
+        the names are sent in requests of at most ``LIST_ITEMS_PER_REQUEST``.
+        Up to that many names take one request and return its envelope as is.
+        For more, the envelopes are merged in order: ``itemInfoList`` and
+        ``failures`` hold the records of every request, and the other keys come
+        from the first one. When a later request is rejected, no further request
+        is sent, and its names and the remaining ones are reported in
+        ``failures`` as ``{"itemName": name, "errorType":
+        LIST_ITEMS_REQUEST_FAILED}``. Returns None when the first request is
+        rejected. If a later request raises, earlier ones may already have
+        created their items.
+        """
         if not isinstance(names, list) or not names:
             raise ValueError("At least one item name is required")
         names = [AlexaAPI._list_name(name) for name in names]
+        if len(names) <= LIST_ITEMS_PER_REQUEST:
+            return await AlexaAPI._create_list_items_request(login, list_id, names)
+
+        merged: dict[str, Any] | None = None
+        for start in range(0, len(names), LIST_ITEMS_PER_REQUEST):
+            result = await AlexaAPI._create_list_items_request(
+                login, list_id, names[start : start + LIST_ITEMS_PER_REQUEST]
+            )
+            if result is None:
+                if merged is None:
+                    return None
+                merged["failures"].extend(
+                    {"itemName": name, "errorType": LIST_ITEMS_REQUEST_FAILED}
+                    for name in names[start:]
+                )
+                break
+            if merged is None:
+                merged = {**result, "itemInfoList": [], "failures": []}
+            merged["itemInfoList"].extend(result.get("itemInfoList", []))
+            merged["failures"].extend(result.get("failures", []))
+        return merged
+
+    @staticmethod
+    async def _create_list_items_request(
+        login: AlexaLogin, list_id: str, names: list[str]
+    ) -> dict[str, Any] | None:
+        """Send one bulk request and validate its envelope."""
 
         def data(domain: str) -> dict[str, Any]:
             return {

@@ -106,6 +106,12 @@ LIST_MARKETPLACE_IDS = {
     "amazon.com.mx": "A1AM78C64UM0Y8",
     "amazon.com.br": "A2Q3Y263D00KWC",
 }
+# The lists service creates nothing, and answers without an envelope, when one
+# request carries too many items (50 failed and 10 worked in a live test), so
+# create_list_items sends at most this many items per request.
+LIST_ITEMS_PER_REQUEST = 10
+# errorType of the failures create_list_items reports for names it could not send.
+LIST_ITEMS_REQUEST_FAILED = "BulkRequestFailed"
 # https://developer.amazon.com/en-US/docs/alexa/alexa-voice-service/api-overview.html#endpoints
 HTTP2_NA = "alexa.na.gateway.devices.a2z.com"
 HTTP2_EU = "alexa.eu.gateway.devices.a2z.com"
