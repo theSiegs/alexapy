@@ -50,8 +50,15 @@ from .errors import (
 )
 from .helpers import _catch_all_exceptions, get_json_value, hide_email, hide_serial
 from .request import RequestProfile, send_request
+from .smart_home_state import (
+    ENDPOINT_FEATURES_QUERY,
+    endpoint_entity_ids,
+    feature_states,
+)
 
 _LOGGER = logging.getLogger(__name__)
+_ENDPOINT_STATE_BATCH_SIZE = 20
+_ENDPOINT_STATE_TIMEOUT = 8.0
 
 
 @dataclass(frozen=True)
@@ -2567,6 +2574,82 @@ class AlexaAPI:
             "%s: get_entity_state response: %s", hide_email(login.email), response_json
         )
         return response_json
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_entity_state_gql(
+        login: AlexaLogin,
+        entity_ids: list[str],
+        *,
+        endpoints: list[dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """Read normalized capability states using the account's discovery snapshot.
+
+        Pass endpoint rows from this login's get_devices_gql (including their
+        top-level IDs). Results are keyed by legacy entity ID. Unmapped entities
+        and unsupported properties are omitted. None means requests were made
+        but no batch succeeded. Usable data survives partial GraphQL errors.
+        This read does not perform discovery or call Phoenix.
+        """
+        requested = set(entity_ids)
+        by_endpoint = endpoint_entity_ids(endpoints, requested)
+        if not by_endpoint:
+            return {}
+
+        result: dict[str, list[dict[str, Any]]] = {}
+        received_batch = False
+        endpoint_ids = list(by_endpoint)
+        batch_size = _ENDPOINT_STATE_BATCH_SIZE
+        try:
+            # Keep retries inside the same budget as response reading and batching.
+            async with asyncio.timeout(_ENDPOINT_STATE_TIMEOUT):
+                for start in range(0, len(endpoint_ids), batch_size):
+                    batch = endpoint_ids[start : start + batch_size]
+                    response = await AlexaAPI._static_request(
+                        "post",
+                        login,
+                        "/nexus/v1/graphql",
+                        data={
+                            "operationName": "getEndpointFeatures",
+                            "query": ENDPOINT_FEATURES_QUERY,
+                            "variables": {"endpointIds": batch},
+                        },
+                    )
+                    if response is None or isinstance(response, tuple):
+                        break
+                    body, valid = await get_json_value(response, None, dict)
+                    if not valid:
+                        break
+                    data = body.get("data")
+                    listing = (
+                        data.get("listEndpoints") if isinstance(data, dict) else None
+                    )
+                    rows = (
+                        listing.get("endpoints") if isinstance(listing, dict) else None
+                    )
+                    errors = body.get("errors")
+                    if errors:
+                        _LOGGER.debug("getEndpointFeatures returned GraphQL errors")
+                    if not isinstance(rows, list):
+                        break
+                    received_batch = True
+                    for row in rows:
+                        if not isinstance(row, dict):
+                            continue
+                        endpoint_id = row.get("endpointId")
+                        if not isinstance(endpoint_id, str) or endpoint_id not in batch:
+                            continue
+                        states = feature_states(row.get("features"))
+                        if states:
+                            for entity_id in by_endpoint[endpoint_id]:
+                                result.setdefault(entity_id, []).extend(states)
+                    if isinstance(errors, list) and await AlexaAPI._is_gql_throttled(
+                        response
+                    ):
+                        break
+        except TimeoutError:
+            _LOGGER.debug("getEndpointFeatures exceeded its request budget")
+        return result if received_batch else None
 
     @staticmethod
     @_catch_all_exceptions

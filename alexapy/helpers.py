@@ -106,6 +106,9 @@ def obfuscate(item):
                 response[key] = hide_email(value)
             elif key in ["cookies_txt"]:
                 response[key] = "OBFUSCATED COOKIE"
+            elif key == "endpoints":
+                # Discovery rows hold device names and details of the home.
+                response[key] = "OBFUSCATED ENDPOINTS"
             elif (
                 key
                 in [
