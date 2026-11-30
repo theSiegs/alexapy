@@ -1174,6 +1174,9 @@ class AlexaAPI:
         targets: list[str] | None = None,
         queue_delay: float = 1.5,
         extra: dict[Any, Any] | None = None,
+        *,
+        display_body: str | None = None,
+        all_devices: bool = False,
     ) -> None:
         """Send announcement to Alexa devices.
 
@@ -1197,13 +1200,23 @@ class AlexaAPI:
                                             Defaults to 1.5.
                                             Must be positive.
             extra (Dict): Extra dictionary array; functionality undetermined
+            display_body (str, optional): Text to display instead of message.
+                                          None uses message; an empty string is
+                                          preserved. Ignored in speak-only mode.
+            all_devices (bool): Target all announcement-enabled devices in the
+                                account. Cannot be combined with explicit targets.
 
         """
+        if all_devices and targets is not None:
+            raise ValueError("all_devices cannot be combined with targets")
         extra = extra or {}
         display = (
             {"title": "", "body": ""}
             if method.lower() == "speak"
-            else {"title": title, "body": message}
+            else {
+                "title": title,
+                "body": message if display_body is None else display_body,
+            }
         )
         speak = (
             {"type": "text", "value": ""}
@@ -1219,12 +1232,17 @@ class AlexaAPI:
                 "speak": speak,
             }
         ]
-        target = {
+        target: dict[str, Any] = {
             "customerId": (
                 self._login.customer_id if customer_id is None else customer_id
             ),
-            "devices": self.process_targets(targets),
         }
+        device_overrides: dict[str, Any] = {}
+        if all_devices:
+            # The routine editor represents All Devices by omitting target.devices.
+            device_overrides = {"deviceType": None, "deviceSerialNumber": None}
+        else:
+            target["devices"] = self.process_targets(targets)
         await self.send_sequence(
             "AlexaAnnouncement",
             customer_id=self._login.customer_id if customer_id is None else customer_id,
@@ -1233,6 +1251,7 @@ class AlexaAPI:
             target=target,
             skillId="amzn1.ask.1p.routines.messaging",
             queue_delay=queue_delay,
+            **device_overrides,
         )
 
     @_catch_all_exceptions
