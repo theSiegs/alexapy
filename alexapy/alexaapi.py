@@ -30,8 +30,10 @@ from yarl import URL
 from .alexalogin import AlexaLogin
 from .const import (
     ALEXA_API_BASE,
+    ALEXA_ENDPOINT_GROUP_ACI_PREFIX,
     DEFAULT_LOCALE,
     GQL_FORGET_ENDPOINT,
+    GQL_MULTIROOM_SPACES,
     GQL_SET_ENDPOINT_ENABLEMENT,
     GQL_SET_ENDPOINT_FRIENDLY_NAME,
     GQL_SMARTHOME_QUERY,
@@ -41,6 +43,10 @@ from .const import (
     LIST_MARKETPLACE_IDS,
     LOCALE_KEY,
     LOGIN_APP_VERSION,
+    MULTIROOM_DEVICE_CLUSTER_TYPE,
+    MULTIROOM_GROUP_DRAFT_ID,
+    MULTIROOM_GROUP_MAX_MEMBERS,
+    MULTIROOM_MUSIC_GROUP_TYPE,
     SKILLS_STORE_ACCEPT,
 )
 from .errors import (
@@ -2794,6 +2800,26 @@ class AlexaAPI:
         return response_json
 
     @staticmethod
+    async def _graphql_request(
+        login: AlexaLogin,
+        query: str,
+        *,
+        variables: dict[str, Any] | None = None,
+    ) -> ClientResponse | None:
+        """Send GraphQL through the existing Alexa website API request path.
+
+        Queries and mutations share transport and payload construction. Callers
+        handle the GraphQL response's `data` and `errors` according to their
+        own validation and fallback rules.
+        """
+        payload: dict[str, Any] = {"query": query}
+        if variables is not None:
+            payload["variables"] = variables
+        return await AlexaAPI._static_request(
+            "post", login, "/nexus/v1/graphql", data=payload
+        )
+
+    @staticmethod
     @_catch_all_exceptions
     async def get_calendar_events(
         login: AlexaLogin, start: datetime.datetime, end: datetime.datetime
@@ -3107,13 +3133,8 @@ class AlexaAPI:
         """
         email = login.email
         expanded = email not in AlexaAPI._gql_legacy_accounts
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/nexus/v1/graphql",
-            data={
-                "query": GQL_SMARTHOME_QUERY if expanded else GQL_SMARTHOME_QUERY_LEGACY
-            },
+        response = await AlexaAPI._graphql_request(
+            login, GQL_SMARTHOME_QUERY if expanded else GQL_SMARTHOME_QUERY_LEGACY
         )
         result, *_ = await get_json_value(response, "data.endpoints.items", list)
         if result is not None or not expanded:
@@ -3126,12 +3147,7 @@ class AlexaAPI:
             "%s: Expanded smart-home query failed; retrying with the legacy query",
             hide_email(email),
         )
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/nexus/v1/graphql",
-            data={"query": GQL_SMARTHOME_QUERY_LEGACY},
-        )
+        response = await AlexaAPI._graphql_request(login, GQL_SMARTHOME_QUERY_LEGACY)
         result, *_ = await get_json_value(response, "data.endpoints.items", list)
         if result is not None:
             AlexaAPI._gql_legacy_accounts.add(email)
@@ -3382,6 +3398,322 @@ class AlexaAPI:
         return response is not None
 
     @staticmethod
+    async def _multiroom_group_request(
+        method: str,
+        login: AlexaLogin,
+        path: str,
+        *,
+        data: dict[str, Any] | None = None,
+        query: dict[str, str] | None = None,
+    ) -> ClientResponse | None:
+        """Use the Alexa app's WHAFES host, without following login redirects.
+
+        The ElementsWHA client uses its environment's endpoint.baseUri.
+        AlexaPy discovers the equivalent regional website API base from
+        /api/endpoints. A rejected mutation must never be blindly retried.
+        """
+        base = URL(await AlexaAPI._get_alexa_api_base(login))
+        allowed_hosts = {URL(url).host for url in ALEXA_API_BASE.values()}
+        if login.url in LIST_MARKETPLACE_IDS:
+            allowed_hosts.add(f"alexa.{login.url}")
+        if (
+            base.scheme != "https"
+            or base.host not in allowed_hosts
+            or base.port != 443
+            or base.user is not None
+            or base.password is not None
+            or base.path not in ("", "/")
+            or base.query_string
+            or base.fragment
+        ):
+            raise ValueError("Unexpected Alexa website API endpoint")
+        if login.close_requested:
+            raise AlexapyLoginCloseRequested()
+        if login.status and not login.status.get("login_successful"):
+            raise AlexapyLoginError("Login error detected; not contacting API")
+        await login._refresh_session_if_expired()
+        if login.session.closed:
+            raise AlexapyLoginError("Session is closed")
+
+        # Callers escape dynamic path segments before passing them here.
+        # Preserve that encoding instead of turning %2F into %252F.
+        url = base.with_path(path, encoded=True).update_query(query)
+        response = await send_request(
+            login.session,
+            method,
+            url,
+            login,
+            RequestProfile.AUXILIARY_API,
+            data=data,
+            allow_redirects=False,
+        )
+        # A failed read can be safely retried after reauthentication. Mutations
+        # must not be automatically repeated, even after a 401 response.
+        session_verified = response.status == 401 and await login.test_loggedin()
+        if session_verified and method.lower() in {"get", "head"}:
+            response = await send_request(
+                login.session,
+                method,
+                url,
+                login,
+                RequestProfile.AUXILIARY_API,
+                data=data,
+                allow_redirects=False,
+            )
+        if session_verified and response.status == 401:
+            # The login was just verified, so only this API host rejects the
+            # request. Report a failure without marking the whole login failed.
+            _LOGGER.debug(
+                "%s: Discovered API host rejected a verified login",
+                hide_email(login.email),
+            )
+            return None
+        if response.status >= 400:
+            return await AlexaAPI._process_response(response, login)
+        if not 200 <= response.status < 300:
+            return None
+        return await AlexaAPI._process_response(response, login)
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_multiroom_spaces(
+        login: AlexaLogin,
+    ) -> list[dict[str, Any]] | None:
+        """List selectable smart-home device groups and their WHA `spaceId`.
+
+        The official app's useDeviceGroup supplies a DeviceGroup, which
+        convertDeviceGroupToApplianceGroup maps to `entityId` using the last
+        dot-separated ID segment (Hermes 293344, 291555, 293397). The group
+        creator uses that entityId, not the ID of an Alexa home/premises.
+        """
+        response = await AlexaAPI._graphql_request(login, GQL_MULTIROOM_SPACES)
+        document, valid = await get_json_value(response, None, dict)
+        if not valid or document.get("errors"):
+            return None
+        result = document.get("data")
+        groups = result.get("listDeviceGroups") if isinstance(result, dict) else None
+        items = groups.get("deviceGroups") if isinstance(groups, dict) else None
+        if not isinstance(items, list) or groups.get("completeResult") is not True:
+            return None
+        pagination = groups.get("paginationInfo")
+        if not isinstance(pagination, dict) or pagination.get("nextToken"):
+            return None
+        spaces: list[dict[str, Any]] = []
+        for item in items:
+            if not (
+                isinstance(item, dict)
+                and isinstance(item.get("id"), str)
+                and item["id"].startswith(ALEXA_ENDPOINT_GROUP_ACI_PREFIX)
+            ):
+                return None
+            group_id = item["id"]
+            # The app derives entityId from deviceGroup.id.split(".").pop().
+            space_id = group_id.rsplit(".", 1)[-1]
+            if not space_id or len(space_id) > 50:
+                return None
+            friendly_name = item.get("friendlyName")
+            value = (
+                friendly_name.get("value") if isinstance(friendly_name, dict) else None
+            )
+            name = value.get("text") if isinstance(value, dict) else None
+            spaces.append(
+                {
+                    **item,
+                    "name": name if isinstance(name, str) else "",
+                    "spaceId": space_id,
+                }
+            )
+        return spaces
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_multiroom_grouping_devices(
+        login: AlexaLogin, *, premise_id: str | None = None
+    ) -> dict[str, Any] | list[Any] | None:
+        """Discover the app's WHA-capable devices for multiroom grouping.
+
+        The official grouping screen calls GetDevices with clusterType
+        "cluster" and showTuple enabled. In multi-premises accounts the
+        device picker also passes the selected premises ID (Hermes 293273,
+        293274, 41040). Return the raw server document, including capability
+        and availability information, without guessing from hardware models.
+        """
+        if premise_id is not None and (
+            not isinstance(premise_id, str) or not premise_id
+        ):
+            return None
+        query = {"showTuple": "true", "clusterType": MULTIROOM_DEVICE_CLUSTER_TYPE}
+        if premise_id is not None:
+            query["premiseId"] = premise_id
+        response = await AlexaAPI._multiroom_group_request(
+            "get", login, "/api/wholeHomeAudio/v1/devices", query=query
+        )
+        value, valid = await get_json_value(response, None, (dict, list))
+        return value if valid else None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_multiroom_music_groups(
+        login: AlexaLogin,
+    ) -> list[dict[str, Any]] | None:
+        """List multiroom music groups, not smart-home appliance rooms.
+
+        The app's group-management screen calls WHAFES GetGroups without a
+        type filter and selects music groups from the returned group list.
+        Other clusters, such as stereo pairs, are excluded here.
+        Returns None when the response is unavailable or malformed.
+        """
+        response = await AlexaAPI._multiroom_group_request(
+            "get", login, "/api/wholeHomeAudio/v1/groups"
+        )
+        groups, valid = await get_json_value(response, "groups", list)
+        if not valid or not all(isinstance(group, dict) for group in groups):
+            return None
+        return [
+            group
+            for group in groups
+            if group.get("clusterType") == MULTIROOM_MUSIC_GROUP_TYPE
+        ]
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def create_multiroom_music_group(
+        login: AlexaLogin,
+        name: str,
+        members: list[dict[str, Any]],
+        *,
+        space_id: str,
+    ) -> dict[str, Any] | None:
+        """Create a music group associated with a selected smart-home device group.
+
+        Pass its `spaceId` from get_multiroom_spaces, not a Home.id or full
+        endpointGroup ACI. Hermes 293397 uses currentSpaceGroup.entityId for
+        this field; 114696/114697 define the V2 payload and member schema.
+        """
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(space_id, str)
+            or not space_id
+            or space_id.strip() != space_id
+            or "." in space_id
+            or len(space_id) > 50
+            or not 2 <= len(members) <= MULTIROOM_GROUP_MAX_MEMBERS
+        ):
+            return None
+        payload_members: list[dict[str, str]] = []
+        serials: set[str] = set()
+        for member in members:
+            if not isinstance(member, dict):
+                return None
+            serial = member.get("dsn") or member.get("serialNumber")
+            device_type = member.get("deviceType")
+            if (
+                not all(
+                    isinstance(value, str) and value for value in (serial, device_type)
+                )
+                or serial in serials
+            ):
+                return None
+            serials.add(serial)
+            payload_members.append(
+                {"dsn": serial, "deviceType": device_type, "speakerChannel": "ALL"}
+            )
+
+        # The app obtains spaceId from a selected DeviceGroup, never from a
+        # Home.id suffix. Confirm that selection before making a mutation.
+        spaces = await AlexaAPI.get_multiroom_spaces(login)
+        if spaces is not None and any(
+            space.get("spaceId") == space_id for space in spaces
+        ):
+            before = await AlexaAPI.get_multiroom_music_groups(login)
+        else:
+            before = None
+        if before is None or any(group.get("name") == name for group in before):
+            return None
+        existing_ids = {group.get("id") for group in before}
+        # The modern Fuji flow builds this exact CreateGroupV2 request.
+        # `groupId` is null for a new group, and each speaker uses channel ALL.
+        payload = {
+            "groupType": MULTIROOM_MUSIC_GROUP_TYPE,
+            "groupId": None,
+            "name": name,
+            "spaceId": space_id,
+            "device3PDASelected": False,
+            "members": payload_members,
+        }
+        response = await AlexaAPI._multiroom_group_request(
+            "post", login, "/api/wholeHomeAudio/v2/groups", data=payload
+        )
+        if response is not None:
+            # The app refreshes the group list instead of assuming the create
+            # response includes the new group or its assigned ID. A concurrent
+            # creation with the same name makes identification ambiguous.
+            after = await AlexaAPI.get_multiroom_music_groups(login)
+            if after is not None:
+                matches = [
+                    group
+                    for group in after
+                    if group.get("name") == name
+                    and group.get("id") not in existing_ids
+                    and group.get("id") not in (None, MULTIROOM_GROUP_DRAFT_ID)
+                ]
+                if len(matches) == 1:
+                    return matches[0]
+        return None
+
+    @staticmethod
+    @_catch_all_exceptions
+    async def delete_multiroom_music_group(login: AlexaLogin, group_id: str) -> bool:
+        """Delete an existing music group using the app's Lemur API.
+
+        Fetch the actual group first: the app sends its complete core fields,
+        not just the ID. Never delete stereo/home-theater groups through this
+        music-group convenience function.
+        """
+        if not group_id or group_id == MULTIROOM_GROUP_DRAFT_ID:
+            return False
+        before = await AlexaAPI.get_multiroom_music_groups(login)
+        if before is None:
+            return False
+        group = next(
+            (
+                item
+                for item in before
+                if item.get("id") == group_id
+                and item.get("clusterType") == MULTIROOM_MUSIC_GROUP_TYPE
+            ),
+            None,
+        )
+        if group is None or not all(
+            key in group for key in ("name", "members", "clusterType")
+        ):
+            return False
+        # In the official app, DeleteAudioGroup receives the group together
+        # with a requestContext. UI-specific ingress source and metricUUID are
+        # undefined unless provided by its caller; JSON omits those values.
+        payload = {
+            **{key: group[key] for key in ("id", "name", "members", "clusterType")},
+            "requestContext": {
+                "platform": "APP",
+                "category": None,
+                "ingressMetadata": {},
+            },
+        }
+        response = await AlexaAPI._multiroom_group_request(
+            "delete",
+            login,
+            f"/api/lemur/tail/{urllib.parse.quote(group_id, safe='')}",
+            data=payload,
+        )
+        if response is None:
+            return False
+        after = await AlexaAPI.get_multiroom_music_groups(login)
+        return after is not None and not any(
+            item.get("id") == group_id for item in after
+        )
+
+    @staticmethod
     @_catch_all_exceptions
     async def discover_appliances(login: AlexaLogin) -> bool:
         """Ask Alexa to search for new smart-home devices.
@@ -3413,12 +3745,7 @@ class AlexaAPI:
         Amazon reports rejected mutations with HTTP 200 and an ``errors`` list,
         so a response with errors counts as failed.
         """
-        response = await AlexaAPI._static_request(
-            "post",
-            login,
-            "/nexus/v1/graphql",
-            data={"query": query, "variables": variables},
-        )
+        response = await AlexaAPI._graphql_request(login, query, variables=variables)
         body, valid = await get_json_value(response, None, dict)
         if not valid:
             return None

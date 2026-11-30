@@ -14,6 +14,13 @@ LOGIN_APP_VERSION = "2.2.556530.0"
 CALL_VERSION = LOGIN_APP_VERSION  # Compatibility alias
 APP_NAME = "Alexa Media Player"
 
+# Alexa Android ElementsWHA bundle: MRM_GROUP_TYPE, DRAFT_GROUP_ID and
+# MAX_SELECTABLE_SPEAKERS (Hermes functions 41026 and 40920).
+MULTIROOM_MUSIC_GROUP_TYPE = "A3C9PE6TNYLTCH"
+MULTIROOM_DEVICE_CLUSTER_TYPE = "cluster"
+MULTIROOM_GROUP_DRAFT_ID = "draft"
+MULTIROOM_GROUP_MAX_MEMBERS = 10
+
 # The skills store answers the app's JSON pages only with this media type.
 SKILLS_STORE_ACCEPT = "application/vnd+amazon.uitoolkit+json;ns=1;fl=0"
 
@@ -127,6 +134,26 @@ HTTP2_AUTHORITY = {
     ".co.nz": HTTP2_FE,
 }
 HTTP2_DEFAULT = HTTP2_EU
+
+ALEXA_ENDPOINT_GROUP_ACI_PREFIX = "amzn1.alexa.endpointGroup."
+
+# The Alexa Android app's useDeviceGroup ->
+# convertDeviceGroupToApplianceGroup path supplies the group's entityId as
+# CreateGroupV2.spaceId. It is NOT the suffix of a Fuji Home.id. Request the
+# essential fields from the app's SmartHomeFdalFujiCommonsListDeviceGroups
+# operation, plus pagination completeness to avoid presenting a partial list.
+GQL_MULTIROOM_SPACES = """
+query SmartHomeFdalFujiCommonsListDeviceGroups {
+  listDeviceGroups(listDeviceGroupsInput: {}) {
+    deviceGroups {
+      id
+      friendlyName { value { text } }
+    }
+    completeResult
+    paginationInfo { nextToken }
+  }
+}
+"""
 
 GQL_SMARTHOME_QUERY = """
 query CustomerSmartHome {

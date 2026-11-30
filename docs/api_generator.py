@@ -57,6 +57,16 @@ METHOD_GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
             "repeat",
         ),
     ),
+    "multiroom-music": (
+        "Multi-room music",
+        (
+            "get_multiroom_spaces",
+            "get_multiroom_grouping_devices",
+            "get_multiroom_music_groups",
+            "create_multiroom_music_group",
+            "delete_multiroom_music_group",
+        ),
+    ),
     "smart-home": (
         "Smart home",
         (
