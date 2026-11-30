@@ -2,6 +2,27 @@
 
 <!--next-version-placeholder-->
 
+## v1.40.0 (2026-11-30)
+
+### Feature
+
+* Add opt-in GraphQL smart-home group management ([`fd179fa`](https://gitlab.com/keatontaylor/alexapy/-/commit/fd179fadcccea9b0c5d9a13424ff3f73b66d6f6b))
+* Add multi-room music group management ([`f3c11f2`](https://gitlab.com/keatontaylor/alexapy/-/commit/f3c11f2d862334c4cdd0d41b2f4ef9d828ca5d4d))
+* Add Alexa Calendar support and HTTP/2 update detection ([`b72ac1b`](https://gitlab.com/keatontaylor/alexapy/-/commit/b72ac1ba50cf44b958b392b4ef230a7ccd55ecd4))
+* Add GraphQL smart-home device control ([`cf552cc`](https://gitlab.com/keatontaylor/alexapy/-/commit/cf552cc82ce84d99d32980a1cec617d4e67ed606))
+* Add opt-in GraphQL endpoint state reads ([`8826d75`](https://gitlab.com/keatontaylor/alexapy/-/commit/8826d75a58020a2bd596bd18906f3a8a17130da2))
+* Support independent announcement display text and all-device targeting ([`f62844b`](https://gitlab.com/keatontaylor/alexapy/-/commit/f62844bc40117639f0f9ff067b14d3a0bff22d56))
+
+### Fix
+
+* Serialize smart-home group changes per account ([`4db6839`](https://gitlab.com/keatontaylor/alexapy/-/commit/4db6839f4542f2a3b0f7e03588df28ee1245392e))
+* Split bulk list item creation into requests of ten ([`08dd60d`](https://gitlab.com/keatontaylor/alexapy/-/commit/08dd60d07d01706b3da42d28cf79ff6e929eeef2))
+
+### Documentation
+
+* Remove detailed API sections from README ([`4cda3b8`](https://gitlab.com/keatontaylor/alexapy/-/commit/4cda3b8d4dabcd3aa668700b8222a76ba10c0af5))
+* Modernize Read the Docs and generate categorized API reference ([`47e5a9f`](https://gitlab.com/keatontaylor/alexapy/-/commit/47e5a9f5075bab06f8a536972d3dd53d211b7f9c))
+
 ## v1.39.0 (2026-11-28)
 
 ### Feature
