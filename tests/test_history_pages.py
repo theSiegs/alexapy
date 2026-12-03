@@ -85,6 +85,21 @@ async def test_absent_record_key_is_not_introduced(paged):
     assert await AlexaAPI.get_last_device_serial(login) is None
 
 
+@pytest.mark.parametrize("present", [False, True])
+async def test_optional_customer_identity_is_preserved(paged, present):
+    login, request = paged
+    raw = record()
+    if present:
+        raw["customerId"] = "rvh-profile"
+    request.return_value = page([raw])
+
+    normalized = (await AlexaAPI.get_customer_history_page(login)).records[0]
+    assert ("customerId" in normalized) is present
+    if present:
+        assert normalized["customerId"] == "rvh-profile"
+    assert await AlexaAPI.get_customer_history_records(login) == [normalized]
+
+
 async def test_empty_page_can_continue(paged):
     login, request = paged
     request.side_effect = [page([], "next"), page([])]
