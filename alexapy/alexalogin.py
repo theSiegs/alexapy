@@ -1288,7 +1288,6 @@ class AlexaLogin:
                 ),
                 "Accept": "*/*",
                 "Accept-Language": "*",
-                "DNT": "1",
                 "Upgrade-Insecure-Requests": "1",
             }
             #  initiate session
