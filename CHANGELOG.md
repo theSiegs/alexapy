@@ -2,6 +2,14 @@
 
 <!--next-version-placeholder-->
 
+## v1.40.1 (2026-12-08)
+
+### Fix
+
+* Update vulnerable dependency minimums ([`4bd844d`](https://gitlab.com/keatontaylor/alexapy/-/commit/4bd844d10ee426f62b3b232dd791a2c2319cdf67))
+* Remove hardcoded DNT header from Alexa API requests ([`671f5d9`](https://gitlab.com/keatontaylor/alexapy/-/commit/671f5d9aa1580a1f4697b142d5880ead811ddae8))
+* Preserve optional RVH customer identity ([`91e4798`](https://gitlab.com/keatontaylor/alexapy/-/commit/91e4798362a5435034ae67e20c05a90dbe8c9989))
+
 ## v1.40.0 (2026-11-30)
 
 ### Feature
