@@ -149,7 +149,7 @@ def _serialize_morsel(
     *,
     fallback_domain: str = "",
     fallback_path: str = "/",
-    host_only_cookies: set[tuple[str, str]] | None = None,
+    host_only_cookies: set[tuple[str, str] | tuple[str, str, str]] | None = None,
     expirations: dict[tuple[str, str, str], Any] | None = None,
 ) -> dict[str, Any]:
     """Serialize one Morsel to a stable dict."""
@@ -175,7 +175,10 @@ def _serialize_morsel(
         "httponly": _safe_bool(_morsel_attr(morsel, "httponly")),
         "samesite": _morsel_attr(morsel, "samesite") or "",
         "partitioned": _safe_bool(_morsel_attr(morsel, "partitioned")),
-        "host_only": (domain, str(name)) in host_only_cookies,
+        # aiohttp 3.14+ tracks host-only cookies per path;
+        # older versions track them per domain and name.
+        "host_only": (domain, str(name)) in host_only_cookies
+        or (domain, path.rstrip("/"), str(name)) in host_only_cookies,
         "expiration": expiration,
     }
 
@@ -1288,7 +1291,6 @@ class AlexaLogin:
                 ),
                 "Accept": "*/*",
                 "Accept-Language": "*",
-                "DNT": "1",
                 "Upgrade-Insecure-Requests": "1",
             }
             #  initiate session

@@ -16,7 +16,7 @@ from yarl import URL
 
 from alexapy.alexaapi import AlexaAPI
 from alexapy.alexahttp2 import HTTP2EchoClient
-from alexapy.alexalogin import AlexaLogin
+from alexapy.alexalogin import AlexaLogin, _serialize_morsel
 from alexapy.errors import AlexapyConnectionError
 
 MARKET = "amazon.ca"
@@ -575,6 +575,28 @@ async def test_capability_registration_logs_no_bearer_token(account, amazon, cap
     amazon(handle)
     assert not await account.register_capabilities()
     assert "private-capability-bearer" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("host_only_keys", "expected"),
+    [
+        ({("alexa.amazon.ca", "session-id")}, True),
+        ({("alexa.amazon.ca", "", "session-id")}, True),
+        ({("alexa.amazon.ca", "/other", "session-id")}, False),
+        (set(), False),
+    ],
+)
+def test_serialize_host_only_cookie_across_aiohttp_key_formats(
+    host_only_keys, expected
+):
+    cookie = SimpleCookie()
+    cookie.load("session-id=test; Domain=alexa.amazon.ca; Path=/")
+    serialized = _serialize_morsel(
+        "session-id",
+        cookie["session-id"],
+        host_only_cookies=host_only_keys,
+    )
+    assert serialized["host_only"] is expected
 
 
 async def test_scoped_cookie_keeps_its_absolute_expiration(account, amazon):

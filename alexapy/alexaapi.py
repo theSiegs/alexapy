@@ -2338,6 +2338,8 @@ class AlexaAPI:
 
         if "recordKey" in record:
             o["recordKey"] = record["recordKey"]
+        if "customerId" in record:
+            o["customerId"] = record["customerId"]
         record_key = (record.get("recordKey") or "").split("#")
         o["deviceType"] = (
             record_key[2] if len(record_key) > 2 and record_key[2] else None

@@ -30,10 +30,49 @@ async def test_login_session_identity_is_independent(oauth, expected):
         assert login._headers["User-Agent"] == expected
         assert login._headers["Accept"] == "*/*"
         assert login._headers["Accept-Language"] == "*"
-        assert login._headers["DNT"] == "1"
+        assert not any(name.lower() == "dnt" for name in login._headers)
+        assert "DNT" not in login.session.headers
         assert login._headers["Upgrade-Insecure-Requests"] == "1"
     finally:
         await login.session.close()
+
+
+@pytest.mark.parametrize("method", ["post", "put"])
+@pytest.mark.parametrize(
+    ("session_headers", "overrides", "expected"),
+    [
+        ({}, None, []),
+        ({"DNT": "1"}, None, ["1"]),
+        ({}, {"DNT": "1"}, ["1"]),
+        ({"DNT": "1"}, {"dnt": "0"}, ["0"]),
+    ],
+)
+async def test_phoenix_transmitted_dnt(
+    aiohttp_server, method, session_headers, overrides, expected
+):
+    async def echo_dnt(request):
+        return web.json_response(request.headers.getall("DNT", []))
+
+    path = "/api/phoenix/state"
+    app = web.Application()
+    app.router.add_route(method.upper(), path, echo_dnt)
+    server = await aiohttp_server(app)
+    login = AlexaLogin("amazon.ca", "user@example.com", "", str)
+    login._create_session()
+    async with login.session as session:
+        session.headers.update(session_headers)
+        response = await send_request(
+            session,
+            method,
+            server.make_url(path),
+            login,
+            RequestProfile.WEB_API,
+            data={},
+            overrides=overrides,
+        )
+        async with response:
+            assert await response.json() == expected
+        assert session.headers.get("DNT") == session_headers.get("DNT")
 
 
 @pytest.mark.parametrize("value", [False, True, None])
