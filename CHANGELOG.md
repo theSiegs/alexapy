@@ -2,6 +2,13 @@
 
 <!--next-version-placeholder-->
 
+## v1.40.2 (2026-12-12)
+
+### Fix
+
+* Keep structured members when replacing smart-home group members ([`5333e15`](https://gitlab.com/keatontaylor/alexapy/-/commit/5333e15890e405b6a1b1e0ca53150eaf3adb95ba))
+* Exclude unusable voice history records from last called selection ([`dd6355b`](https://gitlab.com/keatontaylor/alexapy/-/commit/dd6355b014047878541d1e6d6e7d35b64199408c))
+
 ## v1.40.1 (2026-12-08)
 
 ### Fix
