@@ -377,6 +377,86 @@ async def test_set_appliance_group_members_sends_whole_document(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_set_appliance_group_members_keeps_structured_members(monkeypatch):
+    """Members that are not applianceId strings are kept, not dropped."""
+    login = make_login()
+    echo = {"dsn": "G0123456789", "deviceType": "A3S5BH2HU6VAYF"}
+    office = group("G1", "Office", ["LAMP", echo])
+    req = mock_requests(
+        monkeypatch, groups_response(office), FakeResponse(json_body={})
+    )
+
+    assert await AlexaAPI.set_appliance_group_members(login, "G1", ["PLUG"])
+
+    req.assert_awaited_with(
+        "put",
+        login,
+        "/api/phoenix/group/G1",
+        data={**office, "applianceIds": ["PLUG", echo]},
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_appliance_group_members_empty_list_keeps_structured(monkeypatch):
+    """[] removes every applianceId string and keeps structured members."""
+    login = make_login()
+    echo = {"dsn": "G0123456789", "deviceType": "A3S5BH2HU6VAYF"}
+    office = group("G1", "Office", ["LAMP", echo, "PLUG"])
+    office["dmsEndpoints"] = [{"dsn": "G0123456789", "deviceType": "A3S5BH2HU6VAYF"}]
+    req = mock_requests(
+        monkeypatch, groups_response(office), FakeResponse(json_body={})
+    )
+
+    assert await AlexaAPI.set_appliance_group_members(login, "G1", [])
+
+    req.assert_awaited_with(
+        "put",
+        login,
+        "/api/phoenix/group/G1",
+        data={**office, "applianceIds": [echo]},
+    )
+    assert req.await_args.kwargs["data"]["dmsEndpoints"] == office["dmsEndpoints"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", ["absent", "null"])
+async def test_set_appliance_group_members_without_appliance_ids(monkeypatch, missing):
+    """A missing or null applianceIds counts as an empty list."""
+    login = make_login()
+    kitchen = group("G1", "Kitchen")
+    if missing == "absent":
+        del kitchen["applianceIds"]
+    else:
+        kitchen["applianceIds"] = None
+    req = mock_requests(
+        monkeypatch, groups_response(kitchen), FakeResponse(json_body={})
+    )
+
+    assert await AlexaAPI.set_appliance_group_members(login, "G1", ["PLUG"])
+
+    req.assert_awaited_with(
+        "put",
+        login,
+        "/api/phoenix/group/G1",
+        data={**kitchen, "applianceIds": ["PLUG"]},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("appliance_ids", ["LAMP", "", {"LAMP": True}, {}, 7, True, 0])
+async def test_set_appliance_group_members_unexpected_container(
+    monkeypatch, appliance_ids
+):
+    """Anything but a list, null or missing applianceIds writes nothing."""
+    kitchen = group("G1", "Kitchen")
+    kitchen["applianceIds"] = appliance_ids
+    req = mock_requests(monkeypatch, groups_response(kitchen))
+
+    assert not await AlexaAPI.set_appliance_group_members(make_login(), "G1", ["PLUG"])
+    assert req.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_set_appliance_group_members_quotes_group_id(monkeypatch):
     req = mock_requests(
         monkeypatch,

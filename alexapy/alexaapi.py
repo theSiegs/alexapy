@@ -3489,12 +3489,16 @@ class AlexaAPI:
 
     @staticmethod
     async def _update_appliance_group(
-        login: AlexaLogin, group_id: str, changes: dict[str, Any]
+        login: AlexaLogin,
+        group_id: str,
+        changes: dict[str, Any] | Callable[[dict[str, Any]], dict[str, Any] | None],
     ) -> bool:
         """Write changed fields of a group and send the rest back unchanged.
 
         The read and the write hold the group lock of the account, so another
-        change cannot write in between and be undone.
+        change cannot write in between and be undone. ``changes`` can also be
+        a function of the group document that was read, for changes that
+        depend on it. If that function returns None, nothing is written.
         """
         async with AlexaAPI._appliance_group_lock(login):
             groups = await AlexaAPI.get_appliance_groups(login)
@@ -3508,11 +3512,14 @@ class AlexaAPI:
                     group_id,
                 )
                 return False
+            fields = changes(group) if callable(changes) else changes
+            if fields is None:
+                return False
             response = await AlexaAPI._static_request(
                 "put",
                 login,
                 AlexaAPI._appliance_group_uri(group_id),
-                data={**group, **changes},
+                data={**group, **fields},
             )
         return response is not None
 
@@ -3525,6 +3532,15 @@ class AlexaAPI:
 
         The group is read again right before writing, and only ``applianceIds``
         changes; the rest of Amazon's group document is sent back as it came.
+        Members of that document that are not ``applianceId`` strings, such as
+        an Echo stored as ``{dsn, deviceType}``, cannot be passed in, so they
+        are kept after the new members instead of being removed. An empty
+        ``appliance_ids`` therefore removes every ``applianceId`` string and
+        keeps the structured members. Other fields such as ``dmsEndpoints``
+        are sent back unchanged.
+
+        A missing or null ``applianceIds`` counts as an empty list. If it is
+        anything other than a list, nothing is written.
 
         Args:
             login (AlexaLogin): Successfully logged in AlexaLogin
@@ -3534,14 +3550,30 @@ class AlexaAPI:
 
         Returns:
             True if Amazon accepted the change, False if the group does not
-            exist or the request failed.
+            exist, its ``applianceIds`` is not a list or the request failed.
 
         """
         if not group_id:
             return False
-        return await AlexaAPI._update_appliance_group(
-            login, group_id, {"applianceIds": list(dict.fromkeys(appliance_ids))}
-        )
+        members = list(dict.fromkeys(appliance_ids))
+
+        def replace_members(group: dict[str, Any]) -> dict[str, Any] | None:
+            current = group.get("applianceIds")
+            if current is None:
+                current = []
+            elif not isinstance(current, list):
+                _LOGGER.warning(
+                    "%s: Smart-home group %s has applianceIds of type %s, "
+                    "not changing its members",
+                    hide_email(login.email),
+                    group_id,
+                    type(current).__name__,
+                )
+                return None
+            kept = [member for member in current if not isinstance(member, str)]
+            return {"applianceIds": [*members, *kept]}
+
+        return await AlexaAPI._update_appliance_group(login, group_id, replace_members)
 
     @staticmethod
     @_catch_all_exceptions
