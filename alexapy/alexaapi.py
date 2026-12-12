@@ -2487,10 +2487,15 @@ class AlexaAPI:
     @staticmethod
     def _is_usable_history_activity(activity: dict[str, Any]) -> bool:
         """Identify voice history suitable for last_called."""
-        return bool(
-            activity.get("deviceSerialNumber")
-            and (activity.get("description") or {}).get("summary")
-            and activity.get("utteranceType") != "DEVICE_ARBITRATION"
+        serial = activity.get("deviceSerialNumber")
+        summary = (activity.get("description") or {}).get("summary")
+        return (
+            isinstance(serial, str)
+            and bool(serial.strip())
+            and activity.get("utteranceType")
+            not in ("DEVICE_ARBITRATION", "ASR_TIMEOUT", "WAKE_WORD_ONLY")
+            and isinstance(summary, str)
+            and any(char.isalnum() for char in summary)
         )
 
     @staticmethod
@@ -2501,7 +2506,7 @@ class AlexaAPI:
         """Identify the last device's serial number and last summary.
 
         Search up to ten RVH pages of ``items`` records for the latest
-        non-arbitration transcript with a device serial number. The existing
+        usable voice command with a device serial number. The existing
         default history time window applies to every page.
         """
         try:
@@ -2517,8 +2522,6 @@ class AlexaAPI:
         if response is not None:
             for last_activity in response:
                 summary = ""
-                # Ignore empty description and summary
-                # Ignore utterance type DEVICE_ARBITRATION
                 if AlexaAPI._is_usable_history_activity(last_activity):
                     with contextlib.suppress(AttributeError, JSONDecodeError):
                         summary = last_activity["description"]["summary"]
