@@ -76,6 +76,48 @@ async def test_last_called_follows_token_and_stops_at_usable_activity(rvh):
     assert first.kwargs["sub_domain"] == "www"
 
 
+@pytest.mark.parametrize(
+    "activity",
+    [
+        record(kind="DEVICE_ARBITRATION"),
+        record(kind="ASR_TIMEOUT"),
+        record(kind="WAKE_WORD_ONLY"),
+        record(None),
+        record(""),
+        record(" \t "),
+        record("Alexa, ...?!"),
+        record("。！…"),
+        record(serial=""),
+        record(serial=" \t "),
+    ],
+)
+async def test_last_called_skips_ineligible_activity(rvh, activity):
+    login, request = rvh
+    request.side_effect = [
+        page([activity], "next"),
+        page([activity, record()], "unused"),
+    ]
+
+    result = await AlexaAPI.get_last_device_serial(login)
+
+    assert result["summary"] == "What is the date?"
+    assert request.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "summary",
+    ["Éteins la lumière", "電気を消して。", "أطفئ الضوء"],
+)
+async def test_last_called_accepts_international_commands(rvh, summary):
+    login, request = rvh
+    request.return_value = page([record(summary)], "unused")
+
+    result = await AlexaAPI.get_last_device_serial(login)
+
+    assert result["summary"] == summary
+    request.assert_awaited_once()
+
+
 async def test_history_default_preserves_single_page_and_normalization(rvh):
     login, request = rvh
     request.return_value = page([record()], "next")
