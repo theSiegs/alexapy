@@ -71,6 +71,7 @@ test:
 		tests/test_multiroom_groups.py \
 		tests/test_smart_home_state.py \
 		tests/test_graphql_light_control.py \
-		tests/test_device_groups_gql.py
+		tests/test_device_groups_gql.py \
+		tests/test_history_persons.py
 typing:
 	poetry run mypy --ignore-missing-imports alexapy

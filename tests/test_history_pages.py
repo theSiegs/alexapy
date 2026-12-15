@@ -66,6 +66,7 @@ async def test_record_key_preserved_with_legacy_consumer_compatibility(paged, ra
         "timestamp": 123,
         "summary": "What is the date?",
         "response": "October 9",
+        "personsInfo": [],
     }
 
 
