@@ -66,6 +66,7 @@ async def test_last_called_follows_token_and_stops_at_usable_activity(rvh):
         "timestamp": 123,
         "summary": "What is the date?",
         "response": "October 9",
+        "personsInfo": [],
     }
     assert request.await_count == 2
     first, second = request.await_args_list

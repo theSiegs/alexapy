@@ -27,7 +27,7 @@ from .errors import (
     AlexapyLoginError,
     AlexapyPyotpInvalidKey,
 )
-from .helpers import hide_email, hide_serial, obfuscate
+from .helpers import hide_email, hide_person, hide_serial, obfuscate
 from .secureauth import (
     AuthTerminalError,
     AuthTransientError,
@@ -72,6 +72,7 @@ __all__ = [
     "TokenManager",
     "WebsocketEchoClient",
     "hide_email",
+    "hide_person",
     "hide_serial",
     "obfuscate",
 ]

@@ -60,7 +60,13 @@ from .errors import (
     AlexapyLoginError,
     AlexapyTooManyRequestsError,
 )
-from .helpers import _catch_all_exceptions, get_json_value, hide_email, hide_serial
+from .helpers import (
+    _catch_all_exceptions,
+    get_json_value,
+    hide_email,
+    hide_person,
+    hide_serial,
+)
 from .request import RequestProfile, send_request
 from .smart_home_state import (
     ENDPOINT_FEATURES_QUERY,
@@ -2429,7 +2435,103 @@ class AlexaAPI:
 
         o["alexaResponse"] = ", ".join(response_parts)
 
+        # -------- Persons (Alexa voice ID) and utterance id --------
+        o["personsInfo"] = AlexaAPI._merge_history_persons(
+            [
+                record.get("personsInfo"),
+                *AlexaAPI._history_item_persons(record.get("voiceHistoryRecordItems")),
+            ]
+        )
+        for item in record.get("voiceHistoryRecordItems") or []:
+            utterance_id = item.get("utteranceId") if isinstance(item, dict) else None
+            if isinstance(utterance_id, str) and utterance_id:
+                o["utteranceId"] = utterance_id
+                break
+
         return o
+
+    @staticmethod
+    def _history_item_persons(items: Any) -> list[Any]:
+        """Return the person lists of history items in merge order.
+
+        Transcript items come first, then the other items, then the profile
+        item.
+        """
+        if not isinstance(items, list):
+            return []
+        items = [item for item in items if isinstance(item, dict)]
+
+        def rank(item: dict[str, Any]) -> int:
+            kind = item.get("recordItemType")
+            if kind == "CUSTOMER_TRANSCRIPT":
+                return 0
+            return 2 if kind == "PROFILE" else 1
+
+        return [item.get("personsInfo") for item in sorted(items, key=rank)]
+
+    @staticmethod
+    def _merge_history_persons(sources: list[Any]) -> list[dict[str, Any]]:
+        """Merge person lists into one list of distinct persons.
+
+        Persons are deduplicated by ``personId``; entries without an id are
+        deduplicated by first name. Malformed entries are skipped.
+        """
+        persons: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for source in sources:
+            if not isinstance(source, list):
+                continue
+            for info in source:
+                if not isinstance(info, dict):
+                    continue
+                person = {
+                    key: value if isinstance(value, str) and value else None
+                    for key, value in (
+                        ("personId", info.get("personId")),
+                        ("personFirstName", info.get("personFirstName")),
+                        ("personType", info.get("personType")),
+                    )
+                }
+                if person["personId"]:
+                    key = ("id", person["personId"])
+                elif person["personFirstName"]:
+                    key = ("name", person["personFirstName"])
+                else:
+                    continue
+                if key in seen:
+                    continue
+                seen.add(key)
+                persons.append(person)
+        return persons
+
+    @staticmethod
+    def history_record_persons(record: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return the persons Alexa voice ID attached to a history record.
+
+        Each person is a dict with ``personId``, ``personFirstName`` and
+        ``personType`` as Amazon sends them (``None`` when absent). The list is
+        empty when nobody was recognised; an empty list does not mean the
+        account owner spoke.
+
+        Uses the record's ``personsInfo`` when present and otherwise rebuilds
+        it from ``conversionDetails``, so records normalized by an older
+        AlexaPy work too.
+        """
+        if not isinstance(record, dict):
+            return []
+        persons = record.get("personsInfo")
+        if isinstance(persons, list):
+            return AlexaAPI._merge_history_persons([persons])
+        details = record.get("conversionDetails")
+        if not isinstance(details, dict):
+            return []
+        items = [
+            item
+            for group in details.values()
+            if isinstance(group, list)
+            for item in group
+        ]
+        return AlexaAPI._merge_history_persons(AlexaAPI._history_item_persons(items))
 
     @staticmethod
     @_catch_all_exceptions
@@ -2566,11 +2668,17 @@ class AlexaAPI:
                 if AlexaAPI._is_usable_history_activity(last_activity):
                     with contextlib.suppress(AttributeError, JSONDecodeError):
                         summary = last_activity["description"]["summary"]
+                    persons = AlexaAPI.history_record_persons(last_activity)
+                    _LOGGER.debug(
+                        "Last called record persons: %s",
+                        [hide_person(person) for person in persons],
+                    )
                     return {
                         "serialNumber": (last_activity["deviceSerialNumber"]),
                         "timestamp": last_activity["creationTimestamp"],
                         "summary": summary,
                         "response": last_activity.get("alexaResponse", ""),
+                        "personsInfo": persons,
                     }
 
         return None
@@ -3083,9 +3191,7 @@ class AlexaAPI:
         include partial application. Call get_entity_state_gql to reconcile.
         """
         mapping = endpoint_entity_ids(endpoints, {entity_id})
-        if len(mapping) != 1 or (
-            brightness is not None and not 0 <= brightness <= 100
-        ):
+        if len(mapping) != 1 or (brightness is not None and not 0 <= brightness <= 100):
             return False
         if color is not None and (
             color_temperature is not None
@@ -3148,8 +3254,10 @@ class AlexaAPI:
                         },
                     },
                 )
-                if response is None or isinstance(response, tuple) or not (
-                    200 <= response.status < 300
+                if (
+                    response is None
+                    or isinstance(response, tuple)
+                    or not (200 <= response.status < 300)
                 ):
                     return False
                 body, valid = await get_json_value(response, None, dict)

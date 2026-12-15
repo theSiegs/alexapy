@@ -93,6 +93,22 @@ def hide_serial(item: dict | str | list | None) -> dict | str | list:
     return response
 
 
+def hide_person(info: dict | None) -> str:
+    """Describe a voice history person without its name.
+
+    Returns the person type and the last four characters of the person id,
+    for example ``"CHILD:****AB12"``. The first name is never included.
+    """
+    if not isinstance(info, dict):
+        return ""
+    person_type = info.get("personType")
+    person_id = info.get("personId")
+    kind = person_type if isinstance(person_type, str) and person_type else "UNKNOWN"
+    if isinstance(person_id, str) and len(person_id) > MIN_HIDE_LENGTH:
+        return f"{kind}:****{person_id[-4:]}"
+    return f"{kind}:****"
+
+
 def obfuscate(item):
     """Obfuscate email, password, and other known sensitive keys."""
     if item is None:

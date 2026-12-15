@@ -24,6 +24,7 @@ METHOD_GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
             "disconnect_bluetooth",
             "rename_device",
             "get_last_device_serial",
+            "history_record_persons",
             "set_endpoint_friendly_name",
             "set_endpoint_enabled",
             "forget_endpoint",
