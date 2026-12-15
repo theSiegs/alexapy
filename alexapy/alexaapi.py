@@ -1479,6 +1479,47 @@ class AlexaAPI:
         response_json, *_ = await get_json_value(response, None, dict)
         return response_json
 
+    @staticmethod
+    @_catch_all_exceptions
+    async def get_media_sessions(
+        login: AlexaLogin, serial: str, device_type: str
+    ) -> list[dict[str, Any]] | None:
+        """Return the account's media sessions, as the Alexa app reads them.
+
+        Unlike ``get_state``, which asks one device for its player, this lists
+        every active or paused session of the account. It also covers sessions
+        ``/api/np/player`` does not report, for example Audible books, for
+        which that endpoint answers "No music adapter defined for
+        MUSIC_SKILL#BOOKS". The device passed in only addresses the request;
+        any Echo of the account returns the same list.
+
+        Each session is returned as Amazon sends it. ``nowPlayingData`` holds
+        ``playerState``, ``infoText``, ``mainArt``, ``provider`` and
+        ``progress`` (milliseconds), and ``endpointList`` names the devices
+        playing it by ``id.deviceSerialNumber``.
+
+        Args:
+            login (AlexaLogin): Successfully logged in AlexaLogin
+            serial (str): The serial number of any device of the account
+            device_type (str): The device type of that device
+
+        Returns:
+            Optional[list[dict[str, Any]]]: The sessions, an empty list when
+                nothing is playing, or None if the response was unavailable
+                or malformed.
+
+        """
+        response = await AlexaAPI._static_request(
+            "get",
+            login,
+            "/api/np/list-media-sessions",
+            query={"deviceSerialNumber": serial, "deviceType": device_type},
+        )
+        sessions, valid = await get_json_value(response, "mediaSessionList", list)
+        if not valid:
+            return None
+        return [session for session in sessions if isinstance(session, dict)]
+
     @_catch_all_exceptions
     async def get_wifi_details(self) -> dict[str, Any] | None:
         """Get wifi details."""

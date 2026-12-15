@@ -29,6 +29,7 @@ METHOD_GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
             "forget_endpoint",
             "discover_appliances",
             "get_state",
+            "get_media_sessions",
         ),
     ),
     "playback": (
